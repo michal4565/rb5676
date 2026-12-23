@@ -1,0 +1,56 @@
+# Fill in the image, then:  oc apply -n <NAMESPACE> -f deploy/openshift.yaml
+# First create the secret from your .env file (do not put values in this file):
+#   oc create secret generic orion-runbook -n <NAMESPACE> --from-env-file=.env
+# The .env used here must contain RUNBOOK_PASSCODE and must not contain HOST, PORT, RUNBOOK_DATA_DIR or RUNBOOK_DOCS_DIR.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: orion-runbook-data }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 5Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: orion-runbook, labels: { app: orion-runbook } }
+spec:
+  replicas: 1 # Keep one. Two copies would not see each other's changes.
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: orion-runbook } }
+  template:
+    metadata: { labels: { app: orion-runbook } }
+    spec:
+      containers:
+        - name: app
+          image: REPLACE_WITH_YOUR_REGISTRY/orion-runbook:1.0.0
+          ports: [{ containerPort: 4600 }]
+          envFrom: [{ secretRef: { name: orion-runbook } }]
+          env:
+            - { name: HOST, value: 0.0.0.0 }
+            - { name: RUNBOOK_DATA_DIR, value: /data }
+          volumeMounts: [{ name: data, mountPath: /data }]
+          readinessProbe: { httpGet: { path: /healthz, port: 4600 }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /healthz, port: 4600 }, initialDelaySeconds: 20, periodSeconds: 30 }
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }
+          securityContext:
+            {
+              allowPrivilegeEscalation: false,
+              capabilities: { drop: [ALL] },
+              runAsNonRoot: true,
+              seccompProfile: { type: RuntimeDefault },
+            }
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: orion-runbook-data } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: orion-runbook }
+spec: { selector: { app: orion-runbook }, ports: [{ port: 4600, targetPort: 4600 }] }
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata: { name: orion-runbook }
+spec:
+  {
+    to: { kind: Service, name: orion-runbook },
+    port: { targetPort: 4600 },
+    tls: { termination: edge, insecureEdgeTerminationPolicy: Redirect },
+  }

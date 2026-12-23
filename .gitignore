@@ -1,0 +1,7 @@
+node_modules/
+web/dist/
+data/
+.env
+documents/*
+!documents/README.md
+.handoff-state.json

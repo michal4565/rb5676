@@ -1,0 +1,21 @@
+# App and Postgres on one computer:  docker compose up -d --build
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: runbook
+      POSTGRES_DB: runbook
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    volumes: [db:/var/lib/postgresql/data]
+  app:
+    build: .
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      RUNBOOK_DATA_DIR: /data
+      RUNBOOK_DOCS_DIR: /app/documents
+      DATABASE_URL: postgresql://runbook:${DB_PASSWORD}@db:5432/runbook
+      RUNBOOK_PASSCODE: ${RUNBOOK_PASSCODE:?Set RUNBOOK_PASSCODE in .env}
+    volumes: ['data:/data', './documents:/app/documents:ro']
+    ports: ['127.0.0.1:4600:4600']
+volumes: { db: {}, data: {} }

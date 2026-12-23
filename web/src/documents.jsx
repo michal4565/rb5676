@@ -1,0 +1,281 @@
+// The procedures. People bring Word files; one row for each kind of procedure shows which file is used.
+import { useRef, useState } from 'react';
+import { Upload } from 'lucide-react';
+import { Html, Link, Loaded, Note, Page, Section, State, Table, api, fmtDate, useApp, useLoad } from './lib.jsx';
+
+const WORD = '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+/** A button that opens the file chooser for Word files. */
+function ChooseWord({ label, onFiles, multiple, primary, disabled }) {
+  const input = useRef();
+  const pick = (e) => {
+    const files = [...e.target.files];
+    e.target.value = ''; // so the same file can be chosen again
+    if (files.length) onFiles(files);
+  };
+  return (
+    <>
+      <input ref={input} type="file" hidden multiple={multiple} accept={WORD} onChange={pick} />
+      <button className={primary ? 'primary' : ''} disabled={disabled} onClick={() => input.current.click()}>
+        {label}
+      </button>
+    </>
+  );
+}
+
+function DropArea({ onFiles, busy }) {
+  const [over, setOver] = useState(false);
+  const drop = (e) => {
+    e.preventDefault();
+    setOver(false);
+    if (e.dataTransfer.files.length) onFiles([...e.dataTransfer.files]);
+  };
+  return (
+    <div
+      className={`drop ${over ? 'over' : ''}`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={drop}
+    >
+      <Upload size={22} aria-hidden="true" />
+      <div>
+        <strong>Drop your Word files here</strong>
+        <p className="muted small">
+          Word documents (.docx), up to 20 at once. Screenshots inside them stay next to their step. The file name
+          decides what each one is used for, and you can change that below.
+        </p>
+      </div>
+      <ChooseWord label={busy ? 'Reading' : 'Choose Word files'} multiple primary disabled={busy} onFiles={onFiles} />
+    </div>
+  );
+}
+
+function resultText(r, roles) {
+  if (!r.ok) return r.error;
+  if (r.unchanged) return 'the same as before, so nothing changed';
+  const parts = [
+    `used for "${roles[r.role]}"`,
+    `${r.stepCount} steps`,
+    `${r.pictures} ${r.pictures === 1 ? 'picture' : 'pictures'}`,
+  ];
+  if (r.lostPictures)
+    parts.push(`${r.lostPictures} pictures could not be shown (in Word, paste them again as a PNG picture)`);
+  if (r.removedSecrets) parts.push(`${r.removedSecrets} possible passwords or tokens removed`);
+  return parts.join(', ');
+}
+
+export function Documents() {
+  const { status, run, canEdit } = useApp();
+  const state = useLoad('/documents');
+  const [results, setResults] = useState([]);
+  const [busy, setBusy] = useState(false);
+
+  const upload = async (files, extra = {}) => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(extra)) form.append(name, value);
+    for (const file of files) form.append('files', file);
+    setBusy(true);
+    const answer = await run(() => api('POST', '/documents', form));
+    setBusy(false);
+    if (answer) {
+      setResults(answer);
+      state.reload();
+    }
+  };
+  const change = async (doc, body, done) => {
+    await run(() => api('PATCH', `/documents/${doc.id}`, body), done);
+    state.reload();
+  };
+  const stopUsing = (doc) => {
+    if (confirm(`Stop using ${doc.name}? You can upload it again later.`))
+      change(doc, { archived: true }, `${doc.name} is no longer used`);
+  };
+
+  const documentRow = (role, label, doc) => (
+    <tr key={doc.id}>
+      <td>
+        {doc.starter || !canEdit ? (
+          label
+        ) : (
+          <select
+            aria-label={`${doc.name} is used for`}
+            value={doc.role}
+            onChange={(e) => change(doc, { role: e.target.value }, 'Saved')}
+          >
+            {Object.entries(status.roles).map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        )}
+      </td>
+      <td>
+        {doc.starter ? (
+          <>
+            <State kind="warn">Not uploaded yet</State>
+            <div className="small muted">
+              A <Link to={`/documents/${doc.id}`}>built-in example</Link> is used until you upload yours.
+            </div>
+          </>
+        ) : (
+          <>
+            <Link className="strong" to={`/documents/${doc.id}`}>
+              {doc.name}
+            </Link>
+            <div className="small muted">
+              Version {doc.version}, {fmtDate(doc.uploadedAt)}, {doc.uploadedBy}
+            </div>
+          </>
+        )}
+      </td>
+      <td className="num">{doc.stepCount}</td>
+      <td className="num">{doc.starter ? '' : doc.pictures}</td>
+      <td className="num">{doc.tbd ? <State kind="warn">{doc.tbd}</State> : ''}</td>
+      <td>
+        {canEdit && (
+          <div className="row right">
+            {!doc.starter && (
+              <button className="plain" onClick={() => stopUsing(doc)}>
+                Stop using
+              </button>
+            )}
+            <ChooseWord
+              label={doc.starter ? 'Upload Word file' : 'Replace'}
+              disabled={busy}
+              onFiles={(files) => upload(files, doc.starter ? { role } : { replaces: doc.id })}
+            />
+          </div>
+        )}
+      </td>
+    </tr>
+  );
+  const emptyRow = (role, label) =>
+    role !== 'reference' && (
+      <tr key={role}>
+        <td>{label}</td>
+        <td>
+          <span className="muted">No document</span>
+        </td>
+        <td />
+        <td />
+        <td />
+        <td>
+          {canEdit && (
+            <div className="row right">
+              <ChooseWord label="Upload Word file" disabled={busy} onFiles={(files) => upload(files, { role })} />
+            </div>
+          )}
+        </td>
+      </tr>
+    );
+
+  return (
+    <Page
+      title="Procedures"
+      about="The Word documents every runbook is built from. Upload a newer version at any time; the old one is kept."
+    >
+      {canEdit && <DropArea busy={busy} onFiles={(files) => upload(files)} />}
+      {results.length > 0 && (
+        <Note kind={results.some((r) => !r.ok || r.lostPictures) ? 'warn' : 'good'} title="Result" role="status">
+          <ul>
+            {results.map((r) => (
+              <li key={r.name}>
+                <b>{r.name}</b>: {resultText(r, status.roles)}
+              </li>
+            ))}
+          </ul>
+        </Note>
+      )}
+      <Loaded state={state}>
+        {({ documents, problems }) => (
+          <>
+            <Section flush>
+              <Table columns={['Used for', 'Word document', 'Steps', 'Pictures', 'Steps with TBD', '']}>
+                {Object.entries(status.roles).flatMap(([role, label]) => {
+                  const docs = documents.filter((d) => d.role === role);
+                  return docs.length ? docs.map((d) => documentRow(role, label, d)) : [emptyRow(role, label)];
+                })}
+              </Table>
+            </Section>
+            {problems.length > 0 && (
+              <Section title="Problems found in your documents" flush>
+                <Table columns={['Importance', 'Problem', 'Document']}>
+                  {problems.map((p) => (
+                    <tr key={p.text}>
+                      <td className="nowrap">
+                        <State kind={p.level === 'stop' ? 'bad' : 'warn'}>
+                          {p.level === 'stop' ? 'Must fix' : 'Check'}
+                        </State>
+                      </td>
+                      <td>{p.text}</td>
+                      <td>{p.doc}</td>
+                    </tr>
+                  ))}
+                </Table>
+              </Section>
+            )}
+          </>
+        )}
+      </Loaded>
+    </Page>
+  );
+}
+
+const SCOPE = { both: 'All', rhdh: 'RHDH', service: 'Services' };
+
+export function DocumentPage({ id }) {
+  const { status } = useApp();
+  const state = useLoad(`/documents/${id}`);
+  return (
+    <Loaded state={state}>
+      {(d) => (
+        <Page
+          title={d.title}
+          back={<Link to="/documents">Procedures</Link>}
+          about={`${d.starter ? 'Built-in example' : `${d.name}, version ${d.version}`}. Used for ${status.roles[d.role]}.`}
+        >
+          <Section
+            title={`Steps found: ${d.steps.length}`}
+            about={
+              d.mode === 'sections'
+                ? 'This document has no "STEP" or "[1]" lines, so each heading became one step.'
+                : ''
+            }
+            flush
+          >
+            <Table columns={['Step', 'Title', 'Part of the document', 'Applies to']}>
+              {d.steps.map((s) => (
+                <tr key={s.id}>
+                  <td className="mono nowrap">{s.id}</td>
+                  <td>
+                    {s.title} {s.tbd && <State kind="warn">TBD</State>}
+                  </td>
+                  <td className="muted">{s.section}</td>
+                  <td>{SCOPE[s.scope]}</td>
+                </tr>
+              ))}
+            </Table>
+          </Section>
+          <Section title="Full text">
+            <Html html={d.html} />
+          </Section>
+          {d.versions.length > 0 && (
+            <Section title="Earlier versions">
+              <ul>
+                {d.versions.map((v) => (
+                  <li key={v.version}>
+                    Version {v.version}, {fmtDate(v.uploadedAt)}, {v.uploadedBy}
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
+        </Page>
+      )}
+    </Loaded>
+  );
+}

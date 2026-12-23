@@ -1,0 +1,306 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { checkDocs } from '../server/documents/checks.js';
+import { guessRole } from '../server/documents/roles.js';
+import { parseSteps } from '../server/documents/steps.js';
+import { toHtml } from '../server/documents/to-html.js';
+import { textOf } from '../server/html.js';
+import { redact } from '../server/redact.js';
+import { pageFromText, pageRef, readPage, normDates, sliceByText } from '../server/sources/confluence.js';
+import { normaliseIssue } from '../server/sources/jira.js';
+import { buildDraft, extractPlugins, readFlags } from '../server/runbook/analyse.js';
+import { DEFAULT_CATALOG as catalog, DEFAULT_SETTINGS as settings, matchName } from '../server/catalog.js';
+import { stepDoc, numberedDoc, pageStorage, issues, rfp, SHA } from './fixtures.js';
+
+const saved = [];
+const save = async (b, t) => {
+  saved.push(t);
+  return 'a'.repeat(40);
+};
+
+test('reads STEP documents from Word', async () => {
+  const { steps, notes } = parseSteps(await toHtml('x.docx', await stepDoc(), save), 'S');
+  assert.deepEqual(
+    steps.map((s) => s.id),
+    ['SVC-CFG-03', 'SVC-CFG-05', 'SVC-CFG-10', 'SVC-CFG-12'],
+  );
+  assert.equal(textOf(steps[0].do), 'Create each secret. Get the value in the approved way (TBD, OI-63).');
+  assert.deepEqual(
+    [steps[0].topic, steps[1].topic, steps[2].chgTag, steps[0].tbd],
+    ['secret', 'config', 'post-check', true],
+  );
+  assert.deepEqual(steps[0].openItems, ['OI-63']);
+  assert.match(steps[2].do, /<code>oc get configmap -n [\w-]+ \| grep &lt;SERVICE_NAME&gt;<\/code>/);
+  assert.equal(notes[0].heading, 'Rules');
+});
+
+test('reads [n] documents from Word, with scope, topic and pictures', async () => {
+  const { steps } = parseSteps(await toHtml('Config-Update.docx', await numberedDoc(), save), 'CU');
+  assert.deepEqual(
+    steps.map((s) => [s.id, s.scope, s.topic]),
+    [
+      ['CU-1.1', 'service', 'config'],
+      ['CU-1.2', 'service', 'config'],
+      ['CU-2.1', 'rhdh', 'config'],
+      ['CU-2.4', 'rhdh', 'config'],
+      ['CU-2.7', 'rhdh', 'config'],
+      ['CU-3.2', 'both', 'secret'],
+      ['CU-3.4', 'both', 'secret'],
+    ],
+  );
+  assert.match(steps[1].body, /<img src="\/api\/assets\/a{40}"/);
+  assert.deepEqual(saved, ['image/png']);
+});
+
+test('finds problems in the documents', async () => {
+  const docs = [
+    { name: 'a', html: await toHtml('a.docx', await stepDoc(), save) },
+    { name: 'b', html: await toHtml('b.docx', await numberedDoc(), save) },
+  ];
+  const t = checkDocs(docs)
+    .map((p) => p.text)
+    .join('\n');
+  for (const re of [
+    /different spellings of the namespace/,
+    /one object/,
+    /replaces the whole secret/,
+    /TAB/,
+    /output\.json/,
+  ])
+    assert.match(t, re);
+  assert.equal(checkDocs([docs[0]]).length, 0);
+});
+
+test('guesses the type from the real file names', () => {
+  assert.deepEqual(
+    [
+      'deploy-rhdh-uat-prod-cob.docx',
+      'Post-Deployment.docx',
+      'Service-Deployment.docx',
+      'Service-Config-Changes.docx',
+      'Update-hcv-secrets.docx',
+      'Pre-Deployment.docx',
+      'Config-Update.docx',
+    ].map(guessRole),
+    [
+      'rhdh-deployment',
+      'post-deployment',
+      'service-deployment',
+      'service-config',
+      'vault-secrets',
+      'pre-deployment',
+      'config-update',
+    ],
+  );
+});
+
+test('unsafe HTML is removed', async () => {
+  const h = await toHtml(
+    'x.html',
+    Buffer.from(
+      '<p onclick="x()">Hi<script>alert(1)</script><img src="https://evil.example/x.png"><a href="javascript:alert(1)">a</a></p>',
+    ),
+    save,
+  );
+  assert.doesNotMatch(h, /script|onclick|evil|javascript/);
+});
+
+test('secrets are removed, names are kept', () => {
+  for (const s of [
+    'password: hunter2Secret9',
+    'api_token=abc123DEF456',
+    '"token": "s3cr3tValue99"',
+    'Authorization: Bearer abcdef0123456789abcdef',
+    'ghp_abcdefghijklmnopqrstuv0123456789',
+  ])
+    assert.equal(redact(s).count, 1, s);
+  for (const s of [
+    'workspaceManagerToken: ${WS_MANAGER_TOKEN}',
+    'X-Vault-Token: $VAULT_TOKEN',
+    '"WS_MANAGER_TOKEN": "******"',
+    `integrity: ${SHA}`,
+    'token: WORKSPACES_MANAGER_AUTH_TOKEN',
+    'export JIRA_PAT=*********',
+  ])
+    assert.equal(redact(s).count, 0, s);
+});
+
+test('Confluence: finds a panel by date in any format', () => {
+  const page = pageFromText(JSON.stringify({ id: '1', title: 'T', body: { storage: { value: pageStorage } } }));
+  for (const q of ['December 29', '12/29', 'Orion Release - CVE Remediation', '29-Dec-2026', '2026-12-29'])
+    assert.match(readPage(page, { query: q }).section?.title || '', /CVE/, q);
+  assert.match(readPage(page, { query: 'release December 4' }).section.title, /12\/04/);
+  assert.equal(readPage(page, { query: 'January 9' }).section, null);
+  const r = readPage(page, { query: '12/29' }).release;
+  assert.equal(r.items.length, 2);
+  assert.deepEqual(r.items[0].services, ['OneApproval Service', 'CIMS Service', 'Orion Service']);
+  assert.deepEqual([r.items[0].jira, r.items[0].prs.length, r.items[1].jira], [['DEMO-759'], 3, ['DEMO-191']]);
+  assert.deepEqual(
+    r.services.map((s) => s.branch),
+    ['main', 'main', 'main', ''],
+  );
+});
+
+test('Confluence: rendered pages and plain text ranges', () => {
+  const view =
+    '<div class="expand-container"><div class="expand-control"><span class="expand-control-text">Release 12/29</span></div><div class="expand-content"><table><tr><th>PROD Release</th><td>12/29/2026</td></tr></table></div></div>';
+  assert.equal(readPage({ storage: '', view }, { query: 'Dec 29' }).release.facts[0].value, '12/29/2026');
+  const s = sliceByText('<p>a</p><p>Start here</p><p>b</p><p>Stop</p><p>c</p>', 'start here', 'stop');
+  assert.equal(textOf(s.html), 'Start here\nb');
+  assert.equal(normDates('Release 12/04/2026'), normDates('release Dec 4'));
+});
+
+test('Confluence links', () => {
+  assert.deepEqual(pageRef('https://c.example/confluence/pages/viewpage.action?pageId=319&spaceKey=C1#x'), {
+    id: '319',
+  });
+  assert.deepEqual(pageRef('https://c.example/display/AB/My+Page'), { space: 'AB', title: 'My Page' });
+  assert.throws(() => pageRef('hello'));
+});
+
+test('service names match the way they are written', () => {
+  const id = (s) => matchName(catalog, s)?.id;
+  assert.deepEqual(
+    [
+      'OpenShift Service',
+      'Message Producer Service',
+      'CIMS Service',
+      '177.orion',
+      '000001.orion.cims-services',
+      '000001.orion.messages-producer',
+      '000001.orion.topsdb',
+      'Tops DB Service',
+      'Orion Service',
+      'CMDB Service',
+      '000001.orion.netutils-service',
+      'Netutils Service',
+    ].map(id),
+    [
+      'openshift-service',
+      'messages-producer',
+      'cims-services',
+      undefined,
+      'cims-services',
+      'messages-producer',
+      'topsdb',
+      'topsdb',
+      'orion-services',
+      'cmdb-service',
+      'netutils-service',
+      'netutils-service',
+    ],
+  );
+});
+
+test('change flags: yes, no and unclear', () => {
+  const v = (t) => Object.fromEntries(Object.entries(readFlags(t, 'x')).map(([k, f]) => [k, f.value]));
+  assert.deepEqual(v('Secret/Config Update: Yes'), { config: 'yes', secret: 'yes' });
+  assert.deepEqual(v('Database update: N/A'), { database: 'no' });
+  assert.deepEqual(v('vault update is required'), { secret: 'yes' });
+  assert.deepEqual(v('No config change.'), { config: 'no' });
+  assert.deepEqual(v('Tops DB Service\nhttps://x.example/config/new-url'), {});
+});
+
+test('plugin versions pair with the right integrity value', () => {
+  const B = SHA.replace('Ab3', 'Zz9');
+  assert.deepEqual(
+    extractPlugins(
+      `- integrity: ${SHA}\n  package: '@orion/plugin-a@1.0.0'\n- integrity: ${B}\n  package: '@orion/plugin-b@2.0.1'`,
+    ),
+    [
+      { package: '@orion/plugin-a', version: '1.0.0', integrity: SHA },
+      { package: '@orion/plugin-b', version: '2.0.1', integrity: B },
+    ],
+  );
+  // Package first, value second.
+  assert.deepEqual(
+    extractPlugins(`@orion/plugin-a@1.0.0\n${SHA}\n@orion/plugin-b@2.0.1\n${B}`).map((p) => p.integrity),
+    [SHA, B],
+  );
+  // A stray mention does not shift the pairs, and an unclear order is left empty.
+  assert.deepEqual(
+    extractPlugins(`Upgrade @orion/plugin-b 2.0.1\n- integrity: ${SHA}\n  package: '@orion/plugin-a@1.0.0'`).map(
+      (p) => p.integrity,
+    ),
+    ['', SHA],
+  );
+  assert.deepEqual(
+    extractPlugins(`${SHA} ${B} @orion/plugin-a@1.0.0 @orion/plugin-b@2.0.1`).map((p) => p.integrity),
+    ['', ''],
+  );
+});
+
+test('builds a draft from both sources', () => {
+  const all = Object.values(issues).map(normaliseIssue);
+  const page = readPage(pageFromText(pageStorage), { query: '12/29' });
+  const d = buildDraft({
+    jira: { root: all[0], issues: all.slice(1) },
+    conf: { page: {}, ...page },
+    catalog,
+    settings,
+  });
+  const t = Object.fromEntries(d.targets.map((x) => [x.id, x]));
+  assert.deepEqual(Object.keys(t).sort(), [
+    'cims-services',
+    'oneapproval',
+    'orion-services',
+    'rhdh',
+    'workspace-manager',
+  ]);
+  assert.equal(d.targets.at(-1).id, 'rhdh');
+  assert.deepEqual(
+    [t['workspace-manager'].flags.secret, t['workspace-manager'].flags.config, t['cims-services'].flags.config],
+    [true, true, false],
+  );
+  assert.deepEqual(t.rhdh.plugins, [{ package: '@orion/plugin-devspaces', version: '1.4.2', integrity: SHA }]);
+  assert.deepEqual(
+    [d.dates.prod, d.dates.uat, d.deployer, d.database.needed, d.type, d.changeNumber],
+    ['2026-12-29', '2026-12-22', 'Pat', false, 'maintenance', ''],
+  );
+  assert.match(d.warnings.join('\n'), /PR call .* is after the UAT release/);
+  assert.match(d.warnings.join('\n'), /branch is empty/);
+  assert.equal(t['cims-services'].prs.length, 1);
+});
+
+test('reads every line of the release ticket (RFP)', () => {
+  const root = normaliseIssue(rfp);
+  const other = (key, summary) =>
+    normaliseIssue({ key, fields: { summary, components: [], comment: { comments: [] } } });
+  // C12345B-503 could not be read, so only its title in the list is known.
+  const related = [
+    other('C12345B-501', 'Network policy – Validation implementation'),
+    other('C12345B-590', 'Prepare the notes'),
+  ];
+  const d = buildDraft({ jira: { root, issues: related }, conf: null, catalog, settings });
+  assert.deepEqual(
+    d.targets.map((t) => t.id),
+    ['rhdh'],
+    'a title that mentions OneApproval does not add it',
+  );
+  assert.deepEqual(d.targets[0].flags, { config: false, secret: false, restart: true });
+  assert.deepEqual([d.dates.uat, d.dates.prod], ['2026-11-25', '2026-12-03']);
+  assert.deepEqual(
+    [d.branch, d.targets[0].branch, d.downtime, d.overview],
+    ['release/2026_Q4_DEC03', 'release/2026_Q4_DEC03', true, 'Fixes for the self service pages.'],
+  );
+  assert.deepEqual(d.clusters, [
+    { env: 'UAT', value: 'uat-one' },
+    { env: 'PROD & COB', value: 'prod-one, cob-one' },
+  ]);
+  assert.deepEqual(
+    d.items.map((i) => i.jira[0]),
+    ['C12345B-501', 'C12345B-502', 'C12345B-503'],
+  );
+  assert.equal(d.items[2].feature, 'Field Order in OneApproval');
+  assert.deepEqual(d.validation, ['Validate the health of the service and validate the terminal log']);
+  assert.equal(d.database.needed, false);
+  const warnings = d.warnings.join('\n');
+  for (const re of [
+    /release branch is release\/2026_Q4_DEC03, not main/,
+    /C12345B-502 talks about database/,
+    /C12345B-503 mentions OneApproval/,
+    /C12345B-590 \(Prepare the notes\)/,
+  ])
+    assert.match(warnings, re);
+  assert.doesNotMatch(JSON.stringify(d), /C12345B-400/, 'the parent epic is not a change');
+});

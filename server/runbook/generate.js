@@ -1,0 +1,311 @@
+// Builds the runbook: takes the release details and the procedures, and returns the phases with their steps.
+//
+// The order of the phases:
+//   Before the window     checks, settings and secrets, database, build and UAT, go or no-go
+//   Change window         one phase for each thing that is deployed, in the order of the release
+//   After the deployment  check the new settings, post-deployment checks, remove old variables
+//   Only if needed        rollback
+import crypto from 'node:crypto';
+import { esc } from '../html.js';
+
+// Words in the title of a step that decide where the step goes.
+const AFTER_SUCCESS = /after success/i;
+const GO = /\bgo\b.{0,6}\bno[- ]?go\b/i;
+const PROD_STEP = /\bprod(uction)?\b/i;
+const UAT_STEP = /\buat\b/i;
+const isVerify = (step) => step.chgTag === 'post-check' || /^verify\b/i.test(step.title);
+
+export const VAR_TYPES = {
+  A: 'New, not sensitive',
+  B: 'New, sensitive',
+  C: 'Changed value',
+  D: 'Renamed or merged',
+  E: 'Removed',
+};
+
+/** The steps of some documents as [{ d: document, s: step }]. */
+const pick = (docs, wanted = () => true) => docs.flatMap((d) => d.steps.filter(wanted).map((s) => ({ d, s })));
+
+/** The general parts of a document (rules, warnings), shown above the steps. */
+const notesOf = (docs) =>
+  docs.flatMap((d) =>
+    d.notes
+      .filter((n) => /rule|warning|before|requisite|type|about|input|when/i.test(n.heading))
+      .map((n) => ({ heading: n.heading, html: n.html, doc: d.name })),
+  );
+
+function toStep(phaseId, { d, s }) {
+  const {
+    id,
+    title,
+    where,
+    do: action,
+    expected,
+    ifNot,
+    evidence,
+    warning,
+    when,
+    source,
+    note,
+    body,
+    tbd,
+    openItems,
+    chgTag,
+  } = s;
+  return {
+    key: [phaseId, d.id, id].join('~'),
+    id,
+    title,
+    where,
+    action,
+    expected,
+    ifNot,
+    evidence,
+    warning,
+    when,
+    source,
+    note,
+    body,
+    tbd,
+    openItems,
+    chgTag,
+    doc: { id: d.id, name: d.name, version: d.version, starter: !!d.starter },
+    status: 'todo',
+    by: '',
+    at: '',
+    comment: '',
+    proof: [],
+  };
+}
+
+/** Stands in for a procedure that nobody has uploaded. */
+const missing = (phaseId, what) => ({
+  key: `${phaseId}~missing~1`,
+  id: 'TBD',
+  title: `Write or upload the ${what} procedure`,
+  missing: true,
+  tbd: true,
+  openItems: [],
+  action: `No ${esc(what)} document is loaded, so there are no steps here. Upload it on the Procedures page, then update this runbook.`,
+  status: 'todo',
+  by: '',
+  at: '',
+  comment: '',
+  proof: [],
+});
+
+/** The checks written in the release ticket become steps too. */
+const validationSteps = (draft) =>
+  (draft.validation || []).map((text, i) => ({
+    // The key comes from the text, so progress is only kept while the text stays the same.
+    key: `post~ticket~${crypto.createHash('sha256').update(text).digest('hex').slice(0, 12)}`,
+    id: `RFP-${i + 1}`,
+    title: text,
+    action: `Asked for in the release ticket${draft.jiraKey ? ` ${esc(draft.jiraKey)}` : ''}: ${esc(text)}`,
+    tbd: false,
+    openItems: [],
+    status: 'todo',
+    by: '',
+    at: '',
+    comment: '',
+    proof: [],
+  }));
+
+export function generate({ draft, docs, catalog, previous }) {
+  const using = (role) => docs.filter((d) => d.role === role && !d.archived);
+  const isManual = (target) => !!catalog.find((c) => c.id === target.id)?.manual;
+
+  const checks = preDeployment(using);
+  const settings = draft.targets.map((target) => settingsAndSecrets(target, using)).filter(Boolean);
+  const deployments = draft.targets.map((target) => deployment(target, using, isManual(target)));
+  const oldVariables = settings.flatMap((x) => x.removals);
+
+  const phases = [
+    checks.before,
+    ...settings.map((x) => x.update),
+    draft.database?.needed && databaseChange(using),
+    ...deployments.map((x) => x.uat),
+    { id: 'go', title: 'Go or no-go', when: 'before', steps: checks.go },
+    ...deployments.map((x) => x.prod),
+    ...settings.map((x) => x.verify),
+    postDeployment(using, draft),
+    { id: 'close', title: 'Remove old variables, after success only', when: 'after', steps: oldVariables },
+    rollback(using),
+  ]
+    .filter((p) => p && (p.steps.length || p.references?.length))
+    .map((p) => ({ references: [], notes: [], ...p }));
+
+  if (previous) keepProgress(phases, previous);
+  return { phases, documents: documentsUsed(phases) };
+}
+
+function preDeployment(using) {
+  const docs = using('pre-deployment');
+  const steps = pick(docs);
+  // The "go or no-go" step, and what follows it, comes just before the window.
+  const goAt = steps.findIndex((x) => GO.test(x.s.title));
+  const go = goAt > 0 ? steps.splice(goAt) : [];
+  return {
+    before: {
+      id: 'pre',
+      title: 'Pre-deployment checks',
+      when: 'before',
+      notes: notesOf(docs),
+      steps: docs.length ? steps.map((x) => toStep('pre', x)) : [missing('pre', 'pre-deployment')],
+    },
+    go: go.map((x) => toStep('go', x)),
+  };
+}
+
+/** The steps that change ConfigMap values and Vault secrets for one service or RHDH. */
+function settingsAndSecrets(target, using) {
+  const variables = target.variables || [];
+  const secret = target.flags.secret || variables.some((v) => v.sensitive);
+  const config = target.flags.config || variables.some((v) => !v.sensitive);
+  if (!secret && !config) return null;
+
+  const id = `config.${target.id}`;
+  const isRhdh = target.kind === 'rhdh';
+  const combined = using('config-update'); // one document with the commands for RHDH and services
+  const vault = using('vault-secrets');
+  const ownDocs = isRhdh ? using('rhdh-config') : using('service-config');
+  const topicWanted = (s) => s.topic === 'both' || (s.topic === 'secret' ? secret : config);
+  const forTarget = (s) => s.scope === 'both' || s.scope === (isRhdh ? 'rhdh' : 'service');
+
+  let main;
+  if (isRhdh) {
+    // Settings come from the RHDH document and secrets from the Vault document.
+    // When one of them is not there, its half comes from the combined document.
+    const half = (docs, topic) => (docs.length ? pick(docs) : pick(combined, (s) => forTarget(s) && s.topic === topic));
+    main = [...(config ? half(ownDocs, 'config') : []), ...(secret ? half(vault, 'secret') : [])];
+  } else {
+    main = pick(ownDocs, topicWanted);
+    if (!main.length) main = pick(combined, (s) => forTarget(s) && topicWanted(s));
+  }
+
+  // The exact commands from the other documents are shown below the steps.
+  const isUsed = new Set(main.map((x) => x.s));
+  const references = [
+    ...pick(combined, (s) => forTarget(s) && topicWanted(s)),
+    ...(!isRhdh && secret ? pick(vault) : []),
+  ]
+    .filter((x) => !isUsed.has(x.s))
+    .map((x) => toStep(id, x));
+
+  const isRemoval = (x) => AFTER_SUCCESS.test(x.s.title);
+  const toVerify = main.filter((x) => !isRemoval(x) && isVerify(x.s));
+  const steps = main.filter((x) => !isRemoval(x) && !isVerify(x.s)).map((x) => toStep(id, x));
+  // Old variables are removed only for a renamed (D) or removed (E) variable, or when no list was given.
+  const hasOld = !variables.length || variables.some((v) => ['D', 'E'].includes(v.type));
+  const what = [config && 'settings', secret && 'secrets'].filter(Boolean).join(' and ');
+
+  return {
+    update: {
+      id,
+      title: `Update ${what}: ${target.name}`,
+      when: 'before',
+      targetId: target.id,
+      showVariables: true,
+      notes: notesOf([...ownDocs, ...(isRhdh && secret ? vault : [])]),
+      references,
+      steps: steps.length ? steps : [missing(id, `${what} update`)],
+    },
+    verify: {
+      id: `verify.${target.id}`,
+      title: `Check the new settings: ${target.name}`,
+      when: 'after',
+      targetId: target.id,
+      steps: toVerify.map((x) => toStep(`verify.${target.id}`, x)),
+    },
+    removals: main
+      .filter((x) => hasOld && isRemoval(x))
+      .map((x) => ({ ...toStep(`close.${target.id}`, x), targetId: target.id })),
+  };
+}
+
+function databaseChange(using) {
+  const docs = using('database');
+  return {
+    id: 'database',
+    title: 'Database changes',
+    when: 'before',
+    showDatabase: true,
+    notes: notesOf(docs),
+    steps: docs.length ? pick(docs).map((x) => toStep('database', x)) : [missing('database', 'database change')],
+  };
+}
+
+/** Steps before the first PROD step (build, UAT) are done before the window. The rest is done in the window. */
+function deployment(target, using, manual) {
+  const isRhdh = target.kind === 'rhdh';
+  const docs = using(isRhdh ? 'rhdh-deployment' : 'service-deployment');
+  const steps = pick(docs);
+  const firstProd = steps.findIndex((x) => PROD_STEP.test(x.s.title) && !UAT_STEP.test(x.s.title));
+  const early = firstProd > 0 ? steps.splice(0, firstProd) : [];
+  const uatId = `uat.${target.id}`;
+  const prodId = `deploy.${target.id}`;
+  return {
+    uat: {
+      id: uatId,
+      title: `Build and deploy UAT: ${target.name}`,
+      when: 'before',
+      targetId: target.id,
+      showPlugins: isRhdh,
+      manual,
+      steps: early.map((x) => toStep(uatId, x)),
+    },
+    prod: {
+      id: prodId,
+      title: `Deploy ${target.name}`,
+      when: 'during',
+      targetId: target.id,
+      showPlugins: isRhdh && !early.length,
+      manual,
+      notes: notesOf(docs),
+      steps: docs.length
+        ? steps.map((x) => toStep(prodId, x))
+        : [missing(prodId, isRhdh ? 'RHDH deployment' : 'service deployment')],
+    },
+  };
+}
+
+function postDeployment(using, draft) {
+  const docs = using('post-deployment');
+  const steps = docs.length ? pick(docs).map((x) => toStep('post', x)) : [missing('post', 'post-deployment')];
+  return {
+    id: 'post',
+    title: 'Post-deployment checks',
+    when: 'after',
+    notes: notesOf(docs),
+    steps: [...steps, ...validationSteps(draft)],
+  };
+}
+
+function rollback(using) {
+  const docs = using('rollback');
+  return {
+    id: 'rollback',
+    title: 'Rollback',
+    when: 'if-needed',
+    notes: notesOf(docs),
+    steps: docs.length ? pick(docs).map((x) => toStep('rollback', x)) : [missing('rollback', 'rollback')],
+  };
+}
+
+/** When a runbook is rebuilt, a step with the same key keeps its status, comment and pictures. */
+function keepProgress(phases, previous) {
+  const before = new Map(previous.phases.flatMap((p) => p.steps).map((s) => [s.key, s]));
+  for (const step of phases.flatMap((p) => p.steps)) {
+    const old = before.get(step.key);
+    if (!old) continue;
+    const { status, by, at, comment, proof } = old;
+    Object.assign(step, { status, by, at, comment, proof });
+  }
+}
+
+function documentsUsed(phases) {
+  const used = new Map();
+  for (const step of phases.flatMap((p) => [...p.steps, ...p.references]))
+    if (step.doc) used.set(step.doc.id, step.doc);
+  return [...used.values()];
+}

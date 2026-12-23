@@ -1,0 +1,73 @@
+# Orion Runbook: guide for anyone who changes this code
+
+Read this first, whether you are a developer or an AI assistant. Then open the one guide in `skills/` that fits the task.
+
+## What the app does
+
+A team releases Orion (Red Hat Developer Hub, called RHDH, and its services) on OpenShift. Two kinds of information make one runbook:
+
+- **Procedures**: Word documents that rarely change. They hold the steps.
+- **The release**: a Jira ticket (RFP) and a Confluence page that are different every time. They say what is deployed, when and with which changes.
+
+The app joins them. People then work through the steps, record results, sign off and close the runbook.
+
+The app only **reads** Jira and Confluence. It never deploys, never changes a cluster, and never writes to Vault or ServiceNow.
+
+## How a runbook is made
+
+```
+Word file ─ server/documents/to-html.js ─ steps.js ─ import.js ──────────┐
+                                                                         ├─ server/runbook/generate.js ─ saved runbook
+Jira, Confluence ─ server/sources/ ─ server/runbook/analyse.js + rfp.js ─┘                                    │
+                   (a person checks the result on the New release page)                                       │
+                                                                                                              │
+browser or Word file ─ server/runbook/view.js (fills <NAMES>, lists what is missing) ─────────────────────────┘
+```
+
+A saved runbook holds a copy of its steps, so a later change to a document does not change it. Saving **Edit release** builds it again; steps with the same key keep their progress.
+
+## Where things are
+
+| Path | What it holds |
+|---|---|
+| `server/index.js`, `app.js` | Start, and how the parts are joined |
+| `server/config.js` | Every setting from `.env` |
+| `server/auth/` | Sign-in (LDAP), sessions, levels |
+| `server/routes/` | The addresses the browser calls, one file for each subject |
+| `server/documents/` | Word file to steps |
+| `server/sources/` | Reading Jira and Confluence |
+| `server/runbook/` | Making, checking, showing and exporting a runbook |
+| `server/store/` | Saving: memory, local files, Postgres |
+| `server/catalog.js` | The first list of services, and the default settings |
+| `server/redact.js` | Removes passwords and tokens from text |
+| `web/src/` | The screens (React), one file for each screen. Shared parts are in `lib.jsx` |
+| `starter-documents/` | Built-in examples, used until a real document is uploaded |
+| `test/` | Tests, and `demo.js` with made-up data |
+
+## Rules that must stay true
+
+1. Deployment order is services first, then RHDH. It can be changed in Settings.
+2. The value of a secret is never stored, shown or logged. Only its name. See `cleanVariable` in `server/runbook/release.js`.
+3. Text from outside goes through `redact.js` and `html.js` before it is saved or shown.
+4. A change is allowed by the server, not by hiding a button. Levels are checked in `server/auth/routes.js`.
+5. When something is not certain, show a warning and let a person decide. Never guess a build, a version or a sha512 value.
+6. Settings of the app start with `RUNBOOK_`.
+7. Only free, open source libraries.
+
+## Style
+
+- Plain English, short sentences, American spelling, on the screen and in comments.
+- A comment says why, or what a hard line does. No comment for what is easy to see.
+- Small functions with full names. Run `npm run format` before you finish.
+- Colors, fonts and sizes are set once, at the top of `web/src/style.css`.
+
+## Guides
+
+| Task | Guide |
+|---|---|
+| Run it, test it, find a problem | `skills/run-and-test.md` |
+| Jira or Confluence changed, or a new field is needed | `skills/read-a-new-field.md` |
+| Add a kind of document, or change how steps are placed | `skills/change-the-steps.md` |
+| Change a screen | `skills/change-a-screen.md` |
+| Move the app to another computer | `skills/move-the-app.md` |
+| Word files, sign-in | `docs/WORD-DOCUMENTS.md`, `docs/LDAP-LOGIN.md` |

@@ -1,0 +1,88 @@
+# Orion Runbook
+
+Makes a deployment runbook for each release. It joins your Word procedures, which rarely change, with the Jira release ticket and the Confluence page, which change every time. The team works through the runbook in the browser, signs off, and closes it.
+
+It only **reads** Jira and Confluence. It never runs a pipeline, changes a cluster, or writes to Vault or ServiceNow.
+
+## Start it
+
+You need Node.js 22 or newer.
+
+```powershell
+npm ci
+npm run build
+Copy-Item .env.example .env
+npm start
+```
+
+Fill in `.env` before `npm start`, then open http://localhost:4600.
+
+To try it with made-up data and no settings: `npm run build`, then `npm run demo`.
+
+## First-time setup
+
+1. **Sign-in**: fill in the LDAP lines in `.env`. See [docs/LDAP-LOGIN.md](docs/LDAP-LOGIN.md).
+2. **Procedures**: upload your Word files. See [docs/WORD-DOCUMENTS.md](docs/WORD-DOCUMENTS.md).
+3. **Settings**: enter the namespace, the backout owner and the missing service details.
+4. **Deployment history**: add the build that runs in PROD today for each service. Without it, a runbook cannot name the build to roll back to.
+5. **Jira and Confluence**: add the addresses and tokens to `.env`, then restart.
+
+## Each release
+
+1. **Releases, New release**. Enter the release ticket. If there is a Confluence page, add its link and a text to look for, such as `December 29`.
+2. Check what was found. Add variable names, build numbers and anything missing.
+3. **Build the runbook**, then fix what "Fix before PROD" lists.
+4. Work through the steps. Record each deployment in the table on the Overview.
+5. Developers and platform engineers add updates. Then sign off and close it.
+
+Changed a document or the ticket? Open **Edit release** and save. Finished steps stay finished.
+
+## Without a connection to Jira or Confluence
+
+Run these in Git Bash, and paste the answers under "Paste the curl answers instead".
+
+```bash
+curl -s -u "$JIRA_EMAIL:$JIRA_PAT" -H "Accept: application/json" "$JIRA_BASE/rest/api/3/issue/ABC-123?expand=names"
+curl -sS -H "Authorization: Bearer $CONF_PAT" -H "Accept: application/json" "$CONF_BASE/rest/api/content/PAGE_ID?expand=body.storage,version"
+```
+
+`?expand=names` matters: without it Jira shows `customfield_12345` in place of names such as "Restart Required".
+
+## Company certificate or proxy
+
+If the app says the certificate of Jira or Confluence is not trusted, set these in the terminal before `npm start`:
+
+```powershell
+$env:NODE_EXTRA_CA_CERTS = "C:\path\to\company-ca.pem"
+```
+
+```powershell
+$env:NODE_USE_ENV_PROXY = "1"; $env:HTTPS_PROXY = "http://proxy:8080"
+```
+
+## Where data is kept
+
+- Everything is always written to `data/`.
+- With `DATABASE_URL` set, it is also saved in Postgres. If Postgres stops, work continues on the local files, and the changes are copied when it returns. The top bar shows this.
+- Run **one** copy of the app for each database.
+
+## Security
+
+- The value of a secret is never stored, only its name.
+- Text that looks like a password or token is removed from everything the app reads. This is a safety net and can miss some. It cannot look inside screenshots.
+- The app refuses to let other computers connect while sign-in is off.
+- For other people on the network, put HTTPS in front of the app, so that passwords are not sent in plain text.
+
+## For developers
+
+Start with [AGENTS.md](AGENTS.md). It explains the logic, the folders and the rules, and points to short guides in `skills/`.
+
+| Command | What it does |
+|---|---|
+| `npm test` | Runs all tests with made-up data |
+| `npm run format` | Gives all code the same layout |
+| `npm run all-code` | Writes the whole app to `ALL_APP_CODE.txt`. See [skills/move-the-app.md](skills/move-the-app.md) |
+
+`Dockerfile`, `docker-compose.yml` and `deploy/openshift.yaml` are a first version and have not been tested on a cluster.
+
+All libraries are free and open source.

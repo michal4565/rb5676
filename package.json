@@ -1,0 +1,42 @@
+{
+  "name": "orion-runbook",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Generates and runs live deployment runbooks from your Word procedures, Jira and Confluence",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "vite build web",
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "dev:web": "vite web",
+    "test": "node --test test/*.test.js",
+    "demo": "node test/demo.js",
+    "format": "prettier --write .",
+    "all-code": "node scripts/build-all-code.mjs"
+  },
+  "dependencies": {
+    "docx": "^9.19.0",
+    "express": "^5.3.0",
+    "ldapjs": "^3.0.7",
+    "mammoth": "^1.13.1",
+    "marked": "^18.4.4",
+    "multer": "^2.5.0",
+    "node-html-parser": "^9.0.22",
+    "pg": "^8.23.1",
+    "sanitize-html": "^2.19.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite-socket": "^0.3.4",
+    "@fontsource-variable/red-hat-mono": "^5.3.1",
+    "@fontsource-variable/red-hat-text": "^5.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
+    "lucide-react": "^1.95.0",
+    "prettier": "^3.10.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.5"
+  }
+}

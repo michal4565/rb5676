@@ -1,0 +1,293 @@
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { loadConfig } from '../server/config.js';
+import { Store } from '../server/store/index.js';
+import { createApp } from '../server/app.js';
+import { seed } from '../server/seed.js';
+import { PNG, issues, pageStorage, numberedDoc, stepDoc } from './fixtures.js';
+
+let dir, store, server, fake, base, config;
+const seenAuth = [];
+const listen = (h) =>
+  new Promise((r) => {
+    const s = http.createServer(h).listen(0, '127.0.0.1', () => r(s));
+  });
+const call = async (method, url, body, headers = {}) => {
+  const form = body instanceof FormData;
+  const res = await fetch(base + url, {
+    method,
+    headers: {
+      'X-Runbook': '1',
+      'X-User': 'Pat',
+      ...(body && !form ? { 'Content-Type': 'application/json' } : {}),
+      ...headers,
+    },
+    body: form ? body : body && JSON.stringify(body),
+  });
+  const type = res.headers.get('content-type') || '';
+  return { status: res.status, body: type.includes('json') ? await res.json() : Buffer.from(await res.arrayBuffer()) };
+};
+
+before(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rb-'));
+  // Stand-ins for Jira and Confluence that check the same headers as the real curl commands.
+  fake = await listen((req, res) => {
+    seenAuth.push(req.headers.authorization);
+    const send = (c, j) => {
+      res.writeHead(c, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(j));
+    };
+    const key = req.url.match(/\/rest\/api\/3\/issue\/([\w-]+)/)?.[1];
+    if (key) return issues[key] ? send(200, issues[key]) : send(404, {});
+    if (/\/wiki\/rest\/api\/content\/77\?/.test(req.url))
+      return send(200, {
+        id: '77',
+        title: 'Orion Release',
+        version: { number: 5 },
+        body: { storage: { value: pageStorage } },
+      });
+    res.writeHead(302, { location: 'https://login.example/' });
+    res.end();
+  });
+  const f = `http://127.0.0.1:${fake.address().port}`;
+  config = loadConfig({
+    RUNBOOK_DATA_DIR: dir,
+    RUNBOOK_DOCS_DIR: path.join(dir, 'none'),
+    JIRA_BASE: f,
+    JIRA_EMAIL: 'a@example.com',
+    JIRA_PAT: 't1',
+    CONF_BASE: `${f}/wiki`,
+    CONF_PAT: 't2',
+  });
+  store = await new Store(config).open();
+  await seed(store, config);
+  server = (await createApp({ store, config })).listen(0, '127.0.0.1');
+  await new Promise((r) => server.on('listening', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(async () => {
+  server.close();
+  fake.close();
+  await store.close();
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+let draft, rb;
+const step = (v, re) => v.phases.flatMap((p) => p.steps).find((s) => re.test(s.key));
+
+test('reads Jira and Confluence with the right sign-in for each', async () => {
+  const r = await call('POST', '/api/import', {
+    jiraKey: 'DEMO-500',
+    confluenceUrl: 'https://c.example/pages/viewpage.action?pageId=77',
+    query: 'December 29',
+  });
+  assert.deepEqual(r.body.errors, []);
+  assert.ok(
+    seenAuth.includes(`Basic ${Buffer.from('a@example.com:t1').toString('base64')}`) && seenAuth.includes('Bearer t2'),
+  );
+  draft = r.body.draft;
+  assert.equal(draft.targets.length, 5);
+  assert.match(r.body.warnings.join(' '), /possible password or token was removed/);
+  assert.doesNotMatch(JSON.stringify(r.body), /abc123DEF456ghi789/);
+});
+
+test('one source failing does not stop the other; pasted answers work', async () => {
+  let r = await call('POST', '/api/import', { jiraKey: 'NOPE-1', confluenceUrl: '77', query: '12/29' });
+  assert.equal(r.body.errors[0].source, 'Jira');
+  assert.ok(r.body.draft);
+  r = await call('POST', '/api/import', { confluenceUrl: '999' });
+  assert.match(r.body.errors[0].message, /sign-in page/);
+  r = await call('POST', '/api/import', {
+    jiraText: `${JSON.stringify(issues['DEMO-500'])}\n${JSON.stringify(issues['DEMO-191'])}`,
+    confluenceText: pageStorage,
+    query: 'nothing here',
+  });
+  assert.match(r.body.errors[0].message, /not found/);
+  assert.ok(r.body.sections.length >= 2 && r.body.draft.jiraKey === 'DEMO-500');
+});
+
+test('creates one runbook with the right parts in the right order', async () => {
+  draft.targets.find((t) => t.id === 'workspace-manager').variables = [
+    { name: 'WS_MANAGER_TOKEN', type: 'B', values: { PROD: 'do-not-store-me' } },
+    { name: 'CLUSTER_API_URL', type: 'C', values: { DEV: 'https://a', UAT: 'https://a', PROD: 'https://a', COB: '' } },
+  ];
+  const r = await call('POST', '/api/runbooks', draft);
+  assert.equal(r.status, 201);
+  rb = r.body;
+  const ids = rb.phases.map((p) => p.id);
+  assert.deepEqual(ids, [
+    'pre',
+    'config.workspace-manager',
+    ...['workspace-manager', 'oneapproval', 'cims-services', 'orion-services', 'rhdh'].map((t) => `uat.${t}`),
+    'go',
+    'deploy.workspace-manager',
+    'deploy.oneapproval',
+    'deploy.cims-services',
+    'deploy.orion-services',
+    'deploy.rhdh',
+    'verify.workspace-manager',
+    'post',
+    'rollback',
+  ]);
+  assert.ok(step(rb, /config\.workspace-manager.*svc-cfg-03/i) && step(rb, /config\.workspace-manager.*svc-cfg-05/i));
+  assert.ok(step(rb, /verify\.workspace-manager.*svc-cfg-10/i));
+  assert.match(step(rb, /deploy\.cims-services.*svc-dep-05/i).action, /ph-ok">cims</);
+  const gaps = rb.gaps.map((g) => g.text).join('\n');
+  for (const re of [
+    /No change number/,
+    /CLUSTER_API_URL has no value for COB/,
+    /same value in PROD and DEV/,
+    /built-in example/,
+    /TBD/,
+  ])
+    assert.match(gaps, re);
+  assert.doesNotMatch(
+    await fs.readFile(path.join(dir, 'records', 'runbooks', `${rb.id}.json`), 'utf8'),
+    /do-not-store-me/,
+  );
+});
+
+test('changes, rules and simultaneous edits', async () => {
+  const u = `/api/runbooks/${rb.id}`;
+  assert.equal(
+    (await call('PATCH', `${u}/deployments/cims-services/PROD`, { status: 'success', build: '320' })).status,
+    409,
+  );
+  assert.equal((await call('PATCH', u, { changeNumber: 'hello' })).status, 400);
+  let v = (await call('PATCH', u, { changeNumber: 'chg0012345' })).body;
+  assert.match(step(v, /pre~.*pre-02/i).where, /CHG0012345/);
+  assert.equal(
+    (await call('PATCH', `${u}/deployments/cims-services/PROD`, { status: 'failed', build: '320' })).status,
+    400,
+  );
+  assert.equal(
+    (await call('PATCH', `${u}/deployments/cims-services/PROD`, { status: 'success', build: '320' })).body.status,
+    'deploying',
+  );
+  const steps = rb.phases[0].steps;
+  const rs = await Promise.all(
+    steps.map((s) => call('PATCH', `${u}/steps/${encodeURIComponent(s.key)}`, { status: 'done' })),
+  );
+  assert.ok(rs.every((r) => r.status === 200));
+  v = (await call('GET', u)).body;
+  assert.ok(v.phases[0].steps.every((s) => s.status === 'done' && s.by === 'Pat'));
+  assert.equal(
+    (await call('PATCH', `${u}/steps/${encodeURIComponent(steps[0].key)}`, { status: 'failed', comment: '' })).status,
+    400,
+  );
+  await call('POST', `${u}/updates`, { role: 'Developer', text: 'Tested. password: hunter2Secret9' });
+  v = (await call('GET', u)).body;
+  assert.match(v.updates[0].text, /REMOVED/);
+  assert.equal((await call('PATCH', u, { changeNumber: '' }, { 'X-User': '' })).status, 400);
+});
+
+test('an uploaded document replaces the starter and progress is kept', async () => {
+  assert.ok(
+    (await call('GET', '/api/documents')).body.documents.every((d) => !/\.md$/.test(d.name)),
+    'examples do not look like files to upload',
+  );
+  const send = async (name, buf) => {
+    const f = new FormData();
+    f.append('files', new Blob([buf]), name);
+    return call('POST', '/api/documents', f);
+  };
+  let r = await send('Service-Config-Changes.docx', await stepDoc());
+  assert.deepEqual([r.body[0].role, r.body[0].stepCount, r.body[0].version], ['service-config', 4, 2]);
+  assert.equal((await send('Service-Config-Changes.docx', await stepDoc())).body[0].version >= 2, true);
+  r = await send('Config-Update.docx', await numberedDoc());
+  assert.equal(r.body[0].role, 'config-update');
+  assert.deepEqual([r.body[0].pictures, r.body[0].lostPictures], [1, 0]);
+  assert.match((await send('Old.doc', Buffer.from('x'))).body[0].error, /Save As/);
+  assert.equal((await send('bad.docx', Buffer.from('nope'))).body[0].ok, false);
+  const list = (await call('GET', '/api/documents')).body;
+  assert.ok(list.problems.some((p) => /namespace/.test(p.text)));
+  // A new file with another name can replace the old one, so its steps are not there twice.
+  const swap = new FormData();
+  swap.append('replaces', 'service-config-changes');
+  swap.append('files', new Blob([await stepDoc()]), 'Service-Config-Changes-NEW.docx');
+  assert.equal((await call('POST', '/api/documents', swap)).body[0].role, 'service-config');
+  const names = (await call('GET', '/api/documents')).body.documents
+    .filter((d) => d.role === 'service-config')
+    .map((d) => d.name);
+  assert.deepEqual(names, ['Service-Config-Changes-NEW.docx']);
+  let v = (await call('GET', `/api/runbooks/${rb.id}`)).body;
+  assert.ok(v.newerDocs.length);
+  v = (await call('PUT', `/api/runbooks/${rb.id}/release`, v.release)).body;
+  assert.equal(v.newerDocs.length, 0);
+  assert.ok(v.phases[0].steps.every((s) => s.status === 'done'));
+  const cfg = v.phases.find((p) => p.id === 'config.workspace-manager');
+  assert.deepEqual(
+    cfg.steps.map((s) => s.id),
+    ['SVC-CFG-03', 'SVC-CFG-05'],
+  );
+  assert.deepEqual(
+    cfg.references.map((s) => s.id).filter((i) => i.startsWith('CU')),
+    ['CU-1.1', 'CU-1.2', 'CU-3.2', 'CU-3.4'],
+  );
+  const img = cfg.references
+    .map((s) => s.body)
+    .join('')
+    .match(/\/api\/assets\/\w+/)[0];
+  assert.equal((await call('GET', img)).body.subarray(1, 4).toString(), 'PNG');
+  assert.equal(
+    (
+      await call('PUT', `/api/runbooks/${rb.id}/release`, {
+        ...v.release,
+        targets: v.release.targets.filter((t) => t.id !== 'cims-services'),
+      })
+    ).status,
+    409,
+  );
+});
+
+test('closing needs reasons, then feeds the next runbook', async () => {
+  const u = `/api/runbooks/${rb.id}`;
+  const form = new FormData();
+  form.append('file', new Blob([PNG]), 'x.png');
+  assert.equal(
+    (await call('POST', `${u}/steps/${encodeURIComponent(rb.phases[0].steps[0].key)}/proof`, form)).status,
+    200,
+  );
+  assert.match((await call('POST', `${u}/close`, { outcome: 'success', summary: 'ok' })).body.error, /still open/);
+  const v = (await call('POST', `${u}/close`, { outcome: 'success', summary: 'All good', reason: 'Test' })).body;
+  assert.equal(v.status, 'closed');
+  assert.equal((await call('PATCH', u, { deployer: 'x' })).status, 409);
+  const next = (await call('POST', '/api/runbooks', draft)).body;
+  assert.equal(next.number.endsWith('-002'), true);
+  assert.deepEqual([next.last['cims-services'].PROD.build, next.last.oneapproval.PROD], ['320', null]);
+  const d = await call('GET', `${u}/export.docx`);
+  assert.equal(d.body.subarray(0, 2).toString(), 'PK');
+  // The screenshot from the Word procedure and the one added as evidence are both in the exported file.
+  assert.ok(d.body.toString('latin1').includes('word/media/'), 'pictures are exported');
+  assert.equal((await call('POST', `${u}/reopen`, { reason: 'late fix' })).body.status, 'waiting');
+});
+
+test('blocks requests from other websites', async () => {
+  assert.equal((await fetch(`${base}/api/runbooks`, { method: 'POST' })).status, 403);
+  assert.equal((await call('GET', '/api/assets/..%2f..%2fx')).status, 404);
+});
+
+test('passcode', async () => {
+  const auth = loadConfig({ RUNBOOK_PASSCODE: 'open sesame' }).auth;
+  const s = (await createApp({ store, config: { ...config, auth } })).listen(0, '127.0.0.1');
+  await new Promise((r) => s.on('listening', r));
+  const b = `http://127.0.0.1:${s.address().port}/api/`;
+  const post = (passcode) =>
+    fetch(`${b}auth/login`, {
+      method: 'POST',
+      headers: { 'X-Runbook': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode }),
+    });
+  assert.equal((await fetch(`${b}runbooks`)).status, 401);
+  assert.equal((await post('wrong')).status, 401);
+  const ok = await post('open sesame');
+  assert.equal(
+    (await fetch(`${b}runbooks`, { headers: { cookie: ok.headers.get('set-cookie').split(';')[0] } })).status,
+    200,
+  );
+  s.close();
+});

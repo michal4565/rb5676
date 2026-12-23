@@ -1,0 +1,7 @@
+node_modules/
+web/dist/
+data/
+documents/
+starter-documents/
+package-lock.json
+*.md
