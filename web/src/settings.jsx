@@ -103,9 +103,6 @@ function Defaults() {
                 <Field label="Process owner">
                   <input name="processOwner" defaultValue={s.processOwner} />
                 </Field>
-                <Field label="Communication channel">
-                  <input name="commsChannel" defaultValue={s.commsChannel} />
-                </Field>
                 <Field label="Deployment order">
                   <select name="deployOrder" defaultValue={s.deployOrder}>
                     <option value="services-first">Services, then RHDH</option>

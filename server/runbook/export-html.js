@@ -1,0 +1,140 @@
+// Writes a runbook as one HTML file that works without the app: the style and the pictures are inside it.
+// The PDF is this same page, printed by the browser. The browser keeps the links.
+import { esc } from '../html.js';
+
+const STYLE = `
+:root { --ink: #172033; --quiet: #52607a; --line: #d9e0ea; --band: #f3f6fa; --navy: #12305c; --link: #0f5cc0; --warn: #8a4b00; --warn-band: #fff6e6; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: #eef2f7; color: var(--ink); font: 16px/1.55 'Segoe UI', Calibri, Arial, sans-serif; }
+main { max-width: 1040px; margin: 32px auto; padding: 48px 56px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+h1, h2, h3, h4, p, dl, dd, ul, ol { margin: 0; }
+h1, h2, h3, h4 { color: var(--navy); line-height: 1.3; }
+h1 { font-size: 30px; }
+h2 { font-size: 22px; }
+h3 { font-size: 18px; margin-top: 28px; }
+h4 { font-size: 16px; color: var(--ink); }
+a { color: var(--link); text-underline-offset: 2px; }
+.quiet { color: var(--quiet); }
+.overview { margin-top: 12px; white-space: pre-line; }
+.facts { width: 100%; margin-top: 24px; }
+.facts th { width: 210px; }
+.contents { margin-top: 32px; padding: 20px 24px 24px; background: var(--band); border-radius: 8px; }
+.contents > div { columns: 2; column-gap: 32px; }
+.contents h3 { margin: 0; padding-top: 14px; font-size: 15px; color: var(--quiet); }
+.group { break-inside: avoid; }
+.contents ul { list-style: none; padding: 0; }
+.contents li { margin-top: 4px; }
+section { margin-top: 32px; padding-top: 24px; border-top: 2px solid var(--navy); }
+section > * + * { margin-top: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th, td { padding: 8px 12px; border: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; white-space: pre-line; }
+th { background: var(--band); font-weight: 600; overflow-wrap: normal; }
+.step { padding-top: 16px; }
+.step + .step { border-top: 1px solid var(--line); }
+.step dl { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px 16px; margin-top: 8px; }
+.step dt { font-weight: 600; color: var(--quiet); }
+.step dd { overflow-wrap: anywhere; }
+.step dd > * + * { margin-top: 8px; }
+.step .before { padding: 8px 12px; background: var(--warn-band); border-radius: 6px; }
+.step dt.warn { padding-top: 8px; color: var(--warn); }
+code, pre { font-family: Consolas, 'Courier New', monospace; font-size: 14px; }
+code { padding: 1px 4px; background: var(--band); border-radius: 4px; }
+pre { margin: 0; padding: 10px 12px; background: var(--band); border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; }
+pre code { padding: 0; background: none; }
+img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); }
+figure { margin: 12px 0 0; }
+.ph-need, .ph { color: var(--warn); font-weight: 600; }
+.top { font-size: 14px; }
+@media print {
+  @page { margin: 16mm 14mm; }
+  body { background: none; font-size: 10.5pt; }
+  main { max-width: none; margin: 0; padding: 0; border: 0; }
+  table { font-size: 9.5pt; }
+  code, pre { font-size: 9pt; }
+  h2, h3, h4 { break-after: avoid; }
+  .step, .contents, tr, img, pre { break-inside: avoid; }
+  .top { break-before: avoid; }
+  .facts th, .facts td { padding: 5px 10px; }
+  * { print-color-adjust: exact; }
+}
+`;
+
+const cell = (value) =>
+  value?.href
+    ? `<a href="${esc(value.href)}"${value.href.startsWith('#') ? '' : ' target="_blank" rel="noopener noreferrer"'}>${esc(value.text)}</a>`
+    : esc(value);
+const row = (tag, cells) => `<tr>${cells.map((c) => `<${tag}>${cell(c)}</${tag}>`).join('')}</tr>`;
+
+/** pictures: Map of id -> { data, type }. forPrint adds the script that opens the print window. */
+export function toHtmlFile(outline, pictures, { forPrint = false } = {}) {
+  const image = (id, alt) => {
+    const p = pictures.get(id);
+    return p ? `<img src="data:${esc(p.type)};base64,${p.data.toString('base64')}" alt="${esc(alt)}">` : '';
+  };
+  const withPictures = (html) =>
+    html.replace(/<img[^>]*\/api\/assets\/([0-9a-f]{40})[^>]*>/g, (_, id) => image(id, 'Screenshot for this step'));
+
+  const step = (s) => `<div class="step" id="${s.id}">
+<h4>${s.number} ${esc(s.title)}</h4>
+${s.parts.length || s.result ? '<dl>' : ''}${s.parts
+    .map(([label, html]) => {
+      const first = label === 'Before you start';
+      return `<dt${first ? ' class="warn"' : ''}>${label}</dt><dd${first ? ' class="before"' : ''}>${withPictures(html)}</dd>`;
+    })
+    .join(
+      '\n',
+    )}${s.result ? `<dt>Result</dt><dd>${esc(s.result)}</dd>` : ''}${s.parts.length || s.result ? '</dl>' : ''}
+${s.pictures.map((p) => `<figure>${image(p.id, p.caption)}<figcaption class="quiet">${esc(p.caption)}</figcaption></figure>`).join('')}
+</div>`;
+
+  const block = (b) => {
+    if (b.type === 'step') return step(b);
+    if (b.type === 'heading') return `<h3>${esc(b.text)}</h3>`;
+    if (b.type === 'table')
+      return `<table><thead>${row('th', b.columns)}</thead><tbody>${b.rows.map((r) => row('td', r)).join('\n')}</tbody></table>`;
+    return `<p>${esc(b.text)}</p>`;
+  };
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(`${outline.number} ${outline.title}`)}</title>
+<style>${STYLE}</style>
+${forPrint ? '<script src="/print.js"></script>' : ''}
+</head>
+<body>
+<main id="top">
+<p class="quiet">Deployment runbook ${esc(outline.number)}</p>
+<h1>${esc(outline.title)}</h1>
+${outline.overview ? `<p class="overview">${esc(outline.overview)}</p>` : ''}
+<table class="facts"><tbody>${outline.facts.map(([label, value]) => `<tr><th scope="row">${esc(label)}</th><td>${cell(value)}</td></tr>`).join('\n')}</tbody></table>
+<nav class="contents" id="contents" aria-label="Contents">
+<h2>Contents</h2>
+<div>
+${outline.groups
+  .map(
+    (g) => `<div class="group"><h3>${esc(g.label)}</h3>
+<ul>${g.sections.map((s) => `<li><a href="#${s.id}">${s.number}. ${esc(s.title)}</a></li>`).join('\n')}</ul></div>`,
+  )
+  .join('\n')}
+</div>
+</nav>
+${outline.groups
+  .flatMap((g) => g.sections)
+  .map(
+    (s) => `<section id="${s.id}">
+<h2>${s.number}. ${esc(s.title)}</h2>
+${s.about ? `<p class="quiet">${esc(s.about)}</p>` : ''}
+${s.blocks.map(block).join('\n')}
+<p class="top"><a href="#top">Back to top</a></p>
+</section>`,
+  )
+  .join('\n')}
+</main>
+</body>
+</html>
+`;
+}

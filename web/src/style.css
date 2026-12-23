@@ -33,6 +33,9 @@
   --bad: light-dark(#b3201a, #ffa39b);
   --bad-band: light-dark(#fdeeed, #4a2f3a);
 
+  --chart-good: light-dark(#2a78d6, #3987e5);
+  --chart-bad: light-dark(#d03b3b, #e66767);
+
   --small: 0.8438rem;
   --normal: 0.9375rem;
   --large: 1.0625rem;
@@ -1322,6 +1325,156 @@ td.decide input:not([type='checkbox']):not([type='file']) {
 td.decide select {
   width: 38%;
   margin-left: 2%;
+}
+
+/* The Dashboard. A part of a chart gets its color from the class good or bad. */
+.side-by-side {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.city,
+.legend,
+.columns,
+.bars {
+  & .good {
+    --part: var(--chart-good);
+  }
+  & .bad {
+    --part: var(--chart-bad);
+  }
+}
+.legend {
+  display: flex;
+  gap: 20px;
+  list-style: none;
+  padding: 0;
+  font-size: var(--small);
+}
+.legend li::before {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 8px;
+  border-radius: 3px;
+  background: var(--part);
+  vertical-align: -1px;
+}
+.city {
+  position: relative;
+}
+.city svg {
+  display: block;
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.city svg:active {
+  cursor: grabbing;
+}
+.city text {
+  fill: var(--quiet);
+  font-size: 12.5px;
+}
+.city .floor {
+  fill: var(--band);
+  stroke: var(--line);
+}
+.city .gridline {
+  fill: none;
+  stroke: var(--line);
+}
+.city .tower polygon {
+  stroke: var(--paper);
+  stroke-width: 0.75;
+  stroke-linejoin: round;
+}
+.city .roof {
+  fill: color-mix(in oklab, var(--part) 72%, white);
+}
+.city .front {
+  fill: var(--part);
+}
+.city .end {
+  fill: color-mix(in oklab, var(--part) 74%, black);
+}
+.city .tower:hover polygon {
+  stroke: var(--ink);
+}
+.city-foot {
+  justify-content: center;
+  min-height: 38px;
+}
+.tip {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  padding: 8px 12px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--round-small);
+  box-shadow: var(--shadow);
+  font-size: var(--small);
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 14px));
+}
+.bar {
+  display: flex;
+  gap: 2px;
+}
+.bar i {
+  background: var(--part);
+}
+.columns,
+.bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.columns {
+  display: flex;
+  gap: 8px;
+  height: 260px;
+}
+.columns li {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+.columns .bar {
+  flex: 1;
+  flex-direction: column-reverse;
+  width: min(100%, 28px);
+  border-bottom: 1px solid var(--line-strong);
+}
+.columns .bar i:last-child {
+  border-radius: 4px 4px 0 0;
+}
+.columns small {
+  color: var(--quiet);
+}
+.bars {
+  display: grid;
+  gap: 10px;
+}
+.bars li {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 12px;
+}
+.bars .bar {
+  height: 16px;
+}
+.bars .bar i:last-child {
+  border-radius: 0 4px 4px 0;
 }
 
 /* ---------- 6. Small screens and print */

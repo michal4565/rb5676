@@ -22,6 +22,8 @@ import { redact } from '../redact.js';
 import { cleanRelease } from '../runbook/release.js';
 import { generate } from '../runbook/generate.js';
 import { countedSteps } from '../runbook/view.js';
+import { outlineOf } from '../runbook/outline.js';
+import { toHtmlFile } from '../runbook/export-html.js';
 import { toWord } from '../runbook/export-word.js';
 
 const NOT_DEPLOYED = { build: '', status: 'none', by: '', at: '', note: '' };
@@ -61,7 +63,7 @@ function pictureType(buffer) {
   return fail(400, 'Add a PNG or JPG picture.');
 }
 
-export function addRunbookRoutes(api, { store, settings, catalog, view, activity }) {
+export function addRunbookRoutes(api, { store, config, settings, catalog, view, activity }) {
   const load = (id) => store.get('runbooks', id) || fail(404, 'Runbook not found');
 
   /** The newest line of the runbook's own record also goes to the Usage page. */
@@ -160,9 +162,9 @@ export function addRunbookRoutes(api, { store, settings, catalog, view, activity
         holder[key] = value;
       };
       if ('changeNumber' in body) set(r, 'changeNumber', changeNumber(body.changeNumber), 'Change number');
-      if ('deployer' in body) set(r, 'deployer', safe(body.deployer, 120), 'Deployer');
+      if ('deployer' in body) set(r, 'deployer', safe(body.deployer, 120), 'Main deployer');
+      if ('secondDeployer' in body) set(r, 'secondDeployer', safe(body.secondDeployer, 120), 'Secondary deployer');
       if ('backoutOwner' in body) set(r, 'backoutOwner', safe(body.backoutOwner, 120), 'Backout owner');
-      if ('commsChannel' in body) set(r, 'commsChannel', safe(body.commsChannel, 120), 'Communication channel');
       if ('prod' in body) set(r.dates, 'prod', dateOrEmpty(body.prod), 'PROD date');
       if ('windowStart' in body) set(r, 'windowStart', dateTimeOrEmpty(body.windowStart), 'Window start');
       if ('windowEnd' in body) set(r, 'windowEnd', dateTimeOrEmpty(body.windowEnd), 'Window end');
@@ -295,13 +297,39 @@ export function addRunbookRoutes(api, { store, settings, catalog, view, activity
     res.json(view.full(rb));
   });
 
-  api.get('/runbooks/:id/export.docx', async (req, res) => {
+  // ---- The finished runbook as a file
+  const PICTURE = /\/api\/assets\/([0-9a-f]{40})/g;
+  /** The runbook in reading order, and the pictures it needs. */
+  async function readyToWrite(req, format) {
     const rb = view.full(load(req.params.id));
-    activity.recordView(req.user, `Downloaded ${rb.number} as Word`, `/runbooks/${rb.id}`);
-    const file = await toWord(rb, (id) => store.getAsset(id));
+    activity.recordView(req.user, `Downloaded ${rb.number} as ${format}`, `/runbooks/${rb.id}`);
+    const outline = outlineOf(rb, { jiraBase: config.jira.base });
+    const steps = outline.groups.flatMap((g) => g.sections.flatMap((s) => s.blocks)).filter((b) => b.type === 'step');
+    const ids = steps.flatMap((s) => [
+      ...s.parts.flatMap(([, html]) => [...html.matchAll(PICTURE)].map((m) => m[1])),
+      ...s.pictures.map((p) => p.id),
+    ]);
+    const pictures = new Map();
+    for (const id of new Set(ids)) {
+      const file = await store.getAsset(id);
+      if (file) pictures.set(id, file);
+    }
+    return { rb, outline, pictures };
+  }
+
+  api.get('/runbooks/:id/export.docx', async (req, res) => {
+    const { rb, outline, pictures } = await readyToWrite(req, 'Word');
     res
       .type('application/vnd.openxmlformats-officedocument.wordprocessingml.document')
       .attachment(`${rb.number}.docx`)
-      .send(file);
+      .send(await toWord(outline, pictures));
+  });
+
+  /** With ?print the page opens in the browser and shows the print window, for a PDF. */
+  api.get('/runbooks/:id/export.html', async (req, res) => {
+    const forPrint = 'print' in req.query;
+    const { rb, outline, pictures } = await readyToWrite(req, forPrint ? 'PDF' : 'HTML');
+    if (!forPrint) res.attachment(`${rb.number}.html`);
+    res.type('html').send(toHtmlFile(outline, pictures, { forPrint }));
   });
 }

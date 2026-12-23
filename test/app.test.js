@@ -331,6 +331,24 @@ test('closing needs reasons, then feeds the next runbook', async () => {
   assert.equal(d.body.subarray(0, 2).toString(), 'PK');
   // The screenshot from the Word procedure and the one added as evidence are both in the exported file.
   assert.ok(d.body.toString('latin1').includes('word/media/'), 'pictures are exported');
+  const dashboard = (await call('GET', '/api/dashboard?months=24')).body;
+  assert.ok(dashboard.months.length >= 6 && dashboard.open >= 1);
+  assert.equal(dashboard.good + dashboard.bad, dashboard.deployments);
+  const page = await call('GET', `${u}/export.html`);
+  const html = page.body.toString();
+  assert.match(html, /src="data:image\/png;base64,/, 'the pictures are inside the HTML file');
+  assert.doesNotMatch(html, /\/api\/assets|<script/, 'the file works without the app');
+  assert.match(html, /\/browse\/DEMO-500"/);
+  assert.doesNotMatch(html, /\.docx|Procedures page|built-in example/, 'the documents behind the steps are not named');
+  const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
+  const links = [...html.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(
+    links.filter((id) => !ids.has(id)),
+    [],
+    'every link inside the file has a place to go to',
+  );
+  assert.equal(html.split('Back to top').length, html.split('<section').length, 'one at the end of each section');
+  assert.match((await call('GET', `${u}/export.html?print`)).body.toString(), /src="\/print\.js"/);
   assert.equal((await call('POST', `${u}/reopen`, { reason: 'late fix' })).body.status, 'waiting');
 });
 

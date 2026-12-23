@@ -136,7 +136,7 @@ A saved runbook holds a copy of its steps, so a later change to a document does 
 | `server/routes/` | The addresses the browser calls, one file for each subject |
 | `server/documents/` | Word file to steps |
 | `server/sources/` | Reading Jira and Confluence |
-| `server/runbook/` | Making, checking, showing and exporting a runbook |
+| `server/runbook/` | Making, checking, showing and exporting a runbook. `outline.js` decides the content and order of the finished file; `export-word.js` and `export-html.js` only draw it |
 | `server/store/` | Saving: memory, local files, Postgres |
 | `server/catalog.js` | The first list of services, and the default settings |
 | `server/activity.js` | The record of who used the app and what they did, for the Usage page |
@@ -238,6 +238,22 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 3. **Build the runbook**, then fix what "Fix before PROD" lists.
 4. Work through the steps. Record each deployment in the table on the Overview.
 5. Developers and platform engineers add updates. Then sign off and close it.
+
+## The Dashboard
+
+**Dashboard** shows the PROD deployments of the last 6, 12 or 24 months: every service month by month in 3D (drag to turn it, or choose **Table**), releases in each month, the most deployed services, and the next releases. There is nothing to fill in. It uses the results recorded in the runbooks and in **Deployment history**.
+
+## The finished runbook as a file
+
+Open a runbook and choose **Download Word**, **Save as PDF** or **Download HTML**. All three have the same content:
+
+1. Change number, type of deployment, builds, main and secondary deployer, dates.
+2. Contents. Every line is a link, and every section ends with **Back to top**.
+3. What is being deployed, and whether Vault, configuration or the database changes.
+4. The steps in order: before the window, during it, testing after it, and rollback.
+5. Sign-offs, and at the very end every Jira ticket with its link.
+
+**Save as PDF** opens the print window of the browser: choose "Save as PDF" as the printer. The names of your Word procedures and the list of missing things are only in the app, not in the file.
 
 Changed a document? Open the runbook and choose **Use the new text**. Changed the ticket? Open **Edit release** and save. Finished steps stay finished.
 
@@ -477,7 +493,7 @@ Until you upload your own, a built-in example is used, and the runbook says so.
 
 ## Screenshots
 
-Pictures inside the document stay next to their step, in the runbook and in the Word file you can download from it. PNG and JPG work. If the page says a picture could not be shown, open the document in Word, copy the picture, use Paste Special and choose PNG.
+Pictures inside the document stay next to their step, in the runbook and in the Word, PDF and HTML files you can save from it. PNG and JPG work. If the page says a picture could not be shown, open the document in Word, copy the picture, use Paste Special and choose PNG.
 
 Text inside a screenshot cannot be read. If a command is only in a picture, also write it as text. Check screenshots for passwords and tokens before you upload: the app removes them from text, but not from pictures.
 
@@ -499,7 +515,7 @@ Also fine: lines that start with `[1]`, `[2]`, `[3]`. If a file has neither, eve
 - In a deployment document, the steps before the first title with "PROD" go before the change window.
 - `CHG tag: post-check` puts a config step after the deployment.
 - "after success only" in a title puts a step at the very end.
-- These names are filled in for each release: `<NAMESPACE>` `<CHG_NUMBER>` `<RFP_ID>` `<RELEASE_BRANCH>` `<SERVICE_NAME>` `<SERVICE_REPO>` `<DEPLOYMENT_NAME>` `<CONFIGMAP_NAME>` `<VAULT_PATH>` `<BUILD_NUMBER>` `<PREVIOUS_BUILD>` `<DEPLOYER>` `<BACKOUT_OWNER>`
+- These names are filled in for each release: `<NAMESPACE>` `<CHG_NUMBER>` `<RFP_ID>` `<RELEASE_BRANCH>` `<SERVICE_NAME>` `<SERVICE_REPO>` `<DEPLOYMENT_NAME>` `<CONFIGMAP_NAME>` `<VAULT_PATH>` `<BUILD_NUMBER>` `<PREVIOUS_BUILD>` `<DEPLOYER>` `<SECONDARY_DEPLOYER>` `<BACKOUT_OWNER>`
 
 An old `.doc` file has to be saved as `.docx` in Word first.
 
@@ -3678,6 +3694,7 @@ import { addDocumentRoutes } from './routes/documents.js';
 import { addImportRoutes } from './routes/import.js';
 import { addRunbookRoutes } from './routes/runbooks.js';
 import { addHistoryRoutes } from './routes/history.js';
+import { addDashboardRoutes } from './routes/dashboard.js';
 import { addRecentRoutes } from './routes/recent.js';
 import { Activity, addUsageRoutes } from './activity.js';
 
@@ -3725,6 +3742,7 @@ export async function createApp({ store, config }) {
   addImportRoutes(api, shared);
   addRunbookRoutes(api, shared);
   addHistoryRoutes(api, shared);
+  addDashboardRoutes(api, shared);
   addRecentRoutes(api, shared);
   addUsageRoutes(api, shared);
   api.use((req, res) => res.status(404).json({ error: 'Not found' }));
@@ -4420,7 +4438,6 @@ export const DEFAULT_SETTINGS = {
   namespace: '',
   processOwner: '',
   backoutOwner: '',
-  commsChannel: '',
   environments: ['DEV', 'UAT', 'PROD', 'COB'],
   signoffs: ['Developer', 'QA', 'Platform engineer', 'Release owner'],
   deployOrder: 'services-first',
@@ -5314,6 +5331,75 @@ export function redactDeep(value) {
   return { value: walk(value), count };
 }
 
+/server/routes/dashboard.js
+// The figures of the Dashboard page. Nothing is stored for it: everything is worked out from the
+// recorded PROD deployments, so the page grows by itself with every release.
+import { GOOD, now } from '../helpers.js';
+
+/** The last months, oldest first, such as ['2026-11', '2026-12']. */
+export function lastMonths(count, today = now()) {
+  const [year, month] = today.split('-').map(Number);
+  return Array.from({ length: count }, (_, i) =>
+    new Date(Date.UTC(year, month - count + i, 1)).toISOString().slice(0, 7),
+  );
+}
+
+/** history: what view.history() returns. One release is one change number, or one runbook without a change number. */
+export function dashboardOf(history, months) {
+  const inPeriod = history.filter((h) => h.env === 'PROD' && months.includes(h.at.slice(0, 7)));
+  const noResults = () => months.map(() => ({ good: 0, bad: 0 }));
+  const services = new Map();
+  const releases = new Map();
+  for (const h of inPeriod) {
+    const kind = GOOD.includes(h.status) ? 'good' : 'bad';
+    const month = months.indexOf(h.at.slice(0, 7));
+    if (!services.has(h.targetId))
+      services.set(h.targetId, { id: h.targetId, name: h.name, good: 0, bad: 0, months: noResults() });
+    const service = services.get(h.targetId);
+    service[kind] += 1;
+    service.months[month][kind] += 1;
+
+    const key = h.changeNumber || h.runbookId;
+    if (!key) continue;
+    // A release belongs to the month in which it started, and it is bad when one part of it is bad.
+    const release = releases.get(key) || { month, kind };
+    releases.set(key, { month: Math.min(release.month, month), kind: release.kind === 'bad' ? 'bad' : kind });
+  }
+  const perMonth = noResults();
+  for (const { month, kind } of releases.values()) perMonth[month][kind] += 1;
+  const good = inPeriod.filter((h) => GOOD.includes(h.status)).length;
+  return {
+    months,
+    releases: releases.size,
+    deployments: inPeriod.length,
+    good,
+    bad: inPeriod.length - good,
+    perMonth,
+    services: [...services.values()].sort((a, b) => b.good + b.bad - (a.good + a.bad) || a.name.localeCompare(b.name)),
+  };
+}
+
+export function addDashboardRoutes(api, { store, view }) {
+  api.get('/dashboard', (req, res) => {
+    const count = [6, 12, 24].includes(Number(req.query.months)) ? Number(req.query.months) : 12;
+    const today = now().slice(0, 10);
+    const open = store.list('runbooks').filter((rb) => rb.status !== 'closed');
+    const history = view.history();
+    const first = history.findLast((h) => h.env === 'PROD')?.at.slice(0, 7) || today;
+    // No empty months before the first deployment, but always at least half a year.
+    const months = lastMonths(count).filter((month, i, all) => month >= first || i >= all.length - 6);
+    res.json({
+      ...dashboardOf(history, months),
+      open: open.length,
+      next: open
+        .filter((rb) => rb.release.dates.prod >= today)
+        .sort((a, b) => (a.release.dates.prod < b.release.dates.prod ? -1 : 1))
+        .slice(0, 5)
+        .map((rb) => view.row(rb)),
+    });
+  });
+}
+
 /server/routes/documents.js
 // The procedure documents (Word files) and their pictures.
 import multer from 'multer';
@@ -5620,6 +5706,8 @@ import { redact } from '../redact.js';
 import { cleanRelease } from '../runbook/release.js';
 import { generate } from '../runbook/generate.js';
 import { countedSteps } from '../runbook/view.js';
+import { outlineOf } from '../runbook/outline.js';
+import { toHtmlFile } from '../runbook/export-html.js';
 import { toWord } from '../runbook/export-word.js';
 
 const NOT_DEPLOYED = { build: '', status: 'none', by: '', at: '', note: '' };
@@ -5659,7 +5747,7 @@ function pictureType(buffer) {
   return fail(400, 'Add a PNG or JPG picture.');
 }
 
-export function addRunbookRoutes(api, { store, settings, catalog, view, activity }) {
+export function addRunbookRoutes(api, { store, config, settings, catalog, view, activity }) {
   const load = (id) => store.get('runbooks', id) || fail(404, 'Runbook not found');
 
   /** The newest line of the runbook's own record also goes to the Usage page. */
@@ -5758,9 +5846,9 @@ export function addRunbookRoutes(api, { store, settings, catalog, view, activity
         holder[key] = value;
       };
       if ('changeNumber' in body) set(r, 'changeNumber', changeNumber(body.changeNumber), 'Change number');
-      if ('deployer' in body) set(r, 'deployer', safe(body.deployer, 120), 'Deployer');
+      if ('deployer' in body) set(r, 'deployer', safe(body.deployer, 120), 'Main deployer');
+      if ('secondDeployer' in body) set(r, 'secondDeployer', safe(body.secondDeployer, 120), 'Secondary deployer');
       if ('backoutOwner' in body) set(r, 'backoutOwner', safe(body.backoutOwner, 120), 'Backout owner');
-      if ('commsChannel' in body) set(r, 'commsChannel', safe(body.commsChannel, 120), 'Communication channel');
       if ('prod' in body) set(r.dates, 'prod', dateOrEmpty(body.prod), 'PROD date');
       if ('windowStart' in body) set(r, 'windowStart', dateTimeOrEmpty(body.windowStart), 'Window start');
       if ('windowEnd' in body) set(r, 'windowEnd', dateTimeOrEmpty(body.windowEnd), 'Window end');
@@ -5893,14 +5981,40 @@ export function addRunbookRoutes(api, { store, settings, catalog, view, activity
     res.json(view.full(rb));
   });
 
-  api.get('/runbooks/:id/export.docx', async (req, res) => {
+  // ---- The finished runbook as a file
+  const PICTURE = /\/api\/assets\/([0-9a-f]{40})/g;
+  /** The runbook in reading order, and the pictures it needs. */
+  async function readyToWrite(req, format) {
     const rb = view.full(load(req.params.id));
-    activity.recordView(req.user, `Downloaded ${rb.number} as Word`, `/runbooks/${rb.id}`);
-    const file = await toWord(rb, (id) => store.getAsset(id));
+    activity.recordView(req.user, `Downloaded ${rb.number} as ${format}`, `/runbooks/${rb.id}`);
+    const outline = outlineOf(rb, { jiraBase: config.jira.base });
+    const steps = outline.groups.flatMap((g) => g.sections.flatMap((s) => s.blocks)).filter((b) => b.type === 'step');
+    const ids = steps.flatMap((s) => [
+      ...s.parts.flatMap(([, html]) => [...html.matchAll(PICTURE)].map((m) => m[1])),
+      ...s.pictures.map((p) => p.id),
+    ]);
+    const pictures = new Map();
+    for (const id of new Set(ids)) {
+      const file = await store.getAsset(id);
+      if (file) pictures.set(id, file);
+    }
+    return { rb, outline, pictures };
+  }
+
+  api.get('/runbooks/:id/export.docx', async (req, res) => {
+    const { rb, outline, pictures } = await readyToWrite(req, 'Word');
     res
       .type('application/vnd.openxmlformats-officedocument.wordprocessingml.document')
       .attachment(`${rb.number}.docx`)
-      .send(file);
+      .send(await toWord(outline, pictures));
+  });
+
+  /** With ?print the page opens in the browser and shows the print window, for a PDF. */
+  api.get('/runbooks/:id/export.html', async (req, res) => {
+    const forPrint = 'print' in req.query;
+    const { rb, outline, pictures } = await readyToWrite(req, forPrint ? 'PDF' : 'HTML');
+    if (!forPrint) res.attachment(`${rb.number}.html`);
+    res.type('html').send(toHtmlFile(outline, pictures, { forPrint }));
   });
 }
 
@@ -5967,8 +6081,7 @@ export function addSettingsRoutes(api, { store, config, settings, catalog, activ
     who(req);
     const b = req.body;
     const s = settings();
-    for (const key of ['namespace', 'processOwner', 'backoutOwner', 'commsChannel'])
-      if (key in b) s[key] = clean(b[key], 200);
+    for (const key of ['namespace', 'processOwner', 'backoutOwner']) if (key in b) s[key] = clean(b[key], 200);
     if (s.namespace && !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(s.namespace))
       fail(400, 'A namespace may only have small letters, numbers and "-".');
     if (b.deployOrder) s.deployOrder = oneOf(b.deployOrder, ['services-first', 'rhdh-first'], 'order');
@@ -6373,10 +6486,10 @@ export function buildDraft({ jira, conf, catalog, settings }) {
     downtime: rfp.downtime,
     clusters: rfp.clusters,
     validation: rfp.validation,
-    deployer: fact(/deploy(ment)? owner|deployer/i),
+    deployer: fact(/^(?!.*(second|backup)).*(deploy(ment)? owner|deployer)/i),
+    secondDeployer: fact(/(second|backup).*deploy/i),
     backoutOwner: settings.backoutOwner,
     processOwner: settings.processOwner,
-    commsChannel: settings.commsChannel,
     windowStart: '',
     windowEnd: '',
     database: {
@@ -6400,73 +6513,202 @@ export function buildDraft({ jira, conf, catalog, settings }) {
   };
 }
 
+/server/runbook/export-html.js
+// Writes a runbook as one HTML file that works without the app: the style and the pictures are inside it.
+// The PDF is this same page, printed by the browser. The browser keeps the links.
+import { esc } from '../html.js';
+
+const STYLE = `
+:root { --ink: #172033; --quiet: #52607a; --line: #d9e0ea; --band: #f3f6fa; --navy: #12305c; --link: #0f5cc0; --warn: #8a4b00; --warn-band: #fff6e6; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: #eef2f7; color: var(--ink); font: 16px/1.55 'Segoe UI', Calibri, Arial, sans-serif; }
+main { max-width: 1040px; margin: 32px auto; padding: 48px 56px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+h1, h2, h3, h4, p, dl, dd, ul, ol { margin: 0; }
+h1, h2, h3, h4 { color: var(--navy); line-height: 1.3; }
+h1 { font-size: 30px; }
+h2 { font-size: 22px; }
+h3 { font-size: 18px; margin-top: 28px; }
+h4 { font-size: 16px; color: var(--ink); }
+a { color: var(--link); text-underline-offset: 2px; }
+.quiet { color: var(--quiet); }
+.overview { margin-top: 12px; white-space: pre-line; }
+.facts { width: 100%; margin-top: 24px; }
+.facts th { width: 210px; }
+.contents { margin-top: 32px; padding: 20px 24px 24px; background: var(--band); border-radius: 8px; }
+.contents > div { columns: 2; column-gap: 32px; }
+.contents h3 { margin: 0; padding-top: 14px; font-size: 15px; color: var(--quiet); }
+.group { break-inside: avoid; }
+.contents ul { list-style: none; padding: 0; }
+.contents li { margin-top: 4px; }
+section { margin-top: 32px; padding-top: 24px; border-top: 2px solid var(--navy); }
+section > * + * { margin-top: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; }
+th, td { padding: 8px 12px; border: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; white-space: pre-line; }
+th { background: var(--band); font-weight: 600; overflow-wrap: normal; }
+.step { padding-top: 16px; }
+.step + .step { border-top: 1px solid var(--line); }
+.step dl { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px 16px; margin-top: 8px; }
+.step dt { font-weight: 600; color: var(--quiet); }
+.step dd { overflow-wrap: anywhere; }
+.step dd > * + * { margin-top: 8px; }
+.step .before { padding: 8px 12px; background: var(--warn-band); border-radius: 6px; }
+.step dt.warn { padding-top: 8px; color: var(--warn); }
+code, pre { font-family: Consolas, 'Courier New', monospace; font-size: 14px; }
+code { padding: 1px 4px; background: var(--band); border-radius: 4px; }
+pre { margin: 0; padding: 10px 12px; background: var(--band); border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; }
+pre code { padding: 0; background: none; }
+img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); }
+figure { margin: 12px 0 0; }
+.ph-need, .ph { color: var(--warn); font-weight: 600; }
+.top { font-size: 14px; }
+@media print {
+  @page { margin: 16mm 14mm; }
+  body { background: none; font-size: 10.5pt; }
+  main { max-width: none; margin: 0; padding: 0; border: 0; }
+  table { font-size: 9.5pt; }
+  code, pre { font-size: 9pt; }
+  h2, h3, h4 { break-after: avoid; }
+  .step, .contents, tr, img, pre { break-inside: avoid; }
+  .top { break-before: avoid; }
+  .facts th, .facts td { padding: 5px 10px; }
+  * { print-color-adjust: exact; }
+}
+`;
+
+const cell = (value) =>
+  value?.href
+    ? `<a href="${esc(value.href)}"${value.href.startsWith('#') ? '' : ' target="_blank" rel="noopener noreferrer"'}>${esc(value.text)}</a>`
+    : esc(value);
+const row = (tag, cells) => `<tr>${cells.map((c) => `<${tag}>${cell(c)}</${tag}>`).join('')}</tr>`;
+
+/** pictures: Map of id -> { data, type }. forPrint adds the script that opens the print window. */
+export function toHtmlFile(outline, pictures, { forPrint = false } = {}) {
+  const image = (id, alt) => {
+    const p = pictures.get(id);
+    return p ? `<img src="data:${esc(p.type)};base64,${p.data.toString('base64')}" alt="${esc(alt)}">` : '';
+  };
+  const withPictures = (html) =>
+    html.replace(/<img[^>]*\/api\/assets\/([0-9a-f]{40})[^>]*>/g, (_, id) => image(id, 'Screenshot for this step'));
+
+  const step = (s) => `<div class="step" id="${s.id}">
+<h4>${s.number} ${esc(s.title)}</h4>
+${s.parts.length || s.result ? '<dl>' : ''}${s.parts
+    .map(([label, html]) => {
+      const first = label === 'Before you start';
+      return `<dt${first ? ' class="warn"' : ''}>${label}</dt><dd${first ? ' class="before"' : ''}>${withPictures(html)}</dd>`;
+    })
+    .join(
+      '\n',
+    )}${s.result ? `<dt>Result</dt><dd>${esc(s.result)}</dd>` : ''}${s.parts.length || s.result ? '</dl>' : ''}
+${s.pictures.map((p) => `<figure>${image(p.id, p.caption)}<figcaption class="quiet">${esc(p.caption)}</figcaption></figure>`).join('')}
+</div>`;
+
+  const block = (b) => {
+    if (b.type === 'step') return step(b);
+    if (b.type === 'heading') return `<h3>${esc(b.text)}</h3>`;
+    if (b.type === 'table')
+      return `<table><thead>${row('th', b.columns)}</thead><tbody>${b.rows.map((r) => row('td', r)).join('\n')}</tbody></table>`;
+    return `<p>${esc(b.text)}</p>`;
+  };
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(`${outline.number} ${outline.title}`)}</title>
+<style>${STYLE}</style>
+${forPrint ? '<script src="/print.js"></script>' : ''}
+</head>
+<body>
+<main id="top">
+<p class="quiet">Deployment runbook ${esc(outline.number)}</p>
+<h1>${esc(outline.title)}</h1>
+${outline.overview ? `<p class="overview">${esc(outline.overview)}</p>` : ''}
+<table class="facts"><tbody>${outline.facts.map(([label, value]) => `<tr><th scope="row">${esc(label)}</th><td>${cell(value)}</td></tr>`).join('\n')}</tbody></table>
+<nav class="contents" id="contents" aria-label="Contents">
+<h2>Contents</h2>
+<div>
+${outline.groups
+  .map(
+    (g) => `<div class="group"><h3>${esc(g.label)}</h3>
+<ul>${g.sections.map((s) => `<li><a href="#${s.id}">${s.number}. ${esc(s.title)}</a></li>`).join('\n')}</ul></div>`,
+  )
+  .join('\n')}
+</div>
+</nav>
+${outline.groups
+  .flatMap((g) => g.sections)
+  .map(
+    (s) => `<section id="${s.id}">
+<h2>${s.number}. ${esc(s.title)}</h2>
+${s.about ? `<p class="quiet">${esc(s.about)}</p>` : ''}
+${s.blocks.map(block).join('\n')}
+<p class="top"><a href="#top">Back to top</a></p>
+</section>`,
+  )
+  .join('\n')}
+</main>
+</body>
+</html>
+`;
+}
+
 /server/runbook/export-word.js
-// Writes a runbook as a Word document, with the screenshots.
+// Writes a runbook as a Word document: the same content and order as the HTML file, with working links.
 import {
-  ImageRun,
-  Document,
-  Packer,
-  Paragraph,
-  TextRun,
-  Table,
-  TableRow,
-  TableCell,
-  WidthType,
-  HeadingLevel,
-  Footer,
-  PageNumber,
+  Bookmark,
   BorderStyle,
+  Document,
+  ExternalHyperlink,
+  Footer,
+  HeadingLevel,
+  ImageRun,
+  InternalHyperlink,
+  Packer,
+  PageNumber,
+  Paragraph,
   ShadingType,
+  Table,
+  TableCell,
   TableLayoutType,
+  TableRow,
+  TextRun,
+  WidthType,
 } from 'docx';
-import { textOf } from '../html.js';
+import { dom, unesc } from '../html.js';
 
-const LINE = { style: BorderStyle.SINGLE, size: 4, color: 'C9CFD6' };
-const STATUS = {
-  todo: 'Not started',
-  doing: 'In progress',
-  done: 'Done',
-  failed: 'Failed',
-  skipped: 'Skipped',
-  na: 'Not needed',
-};
-const W = 9700;
+const PAGE_WIDTH = 9700; // in twentieths of a point
+const LABEL_WIDTH = 1500; // the column with "Where", "Do", "Expected"
+const NAVY = '12305C';
+const BAND = 'F3F6FA';
+const LINK = { color: '0F5CC0', underline: {} };
+const MONO = { font: 'Consolas', size: 19 };
+const LINE = { style: BorderStyle.SINGLE, size: 4, color: 'D9E0EA' };
+const NONE = { style: BorderStyle.NONE, size: 0, color: 'auto' };
+const allSides = (line) => ({ top: line, bottom: line, left: line, right: line });
+const fill = (color) => ({ type: ShadingType.CLEAR, fill: color });
 
-const runs = (text, o = {}) =>
+const runs = (text, style = {}) =>
   String(text ?? '')
     .split('\n')
-    .map((t, i) => new TextRun({ text: t, break: i ? 1 : 0, ...o }));
-const para = (text, o = {}) => new Paragraph({ children: runs(text, o), spacing: { after: 80 } });
-const head = (text, level) =>
-  new Paragraph({ text, heading: level, keepNext: true, spacing: { before: 280, after: 120 } });
-
-function table(rows, widths, header = true) {
-  const total = widths.reduce((a, b) => a + b, 0);
-  const w = widths.map((x) => Math.round((x / total) * W));
-  return new Table({
-    width: { size: W, type: WidthType.DXA },
-    columnWidths: w,
-    layout: TableLayoutType.FIXED,
-    rows: rows.map(
-      (r, i) =>
-        new TableRow({
-          tableHeader: header && i === 0,
-          cantSplit: true,
-          children: r.map(
-            (c, j) =>
-              new TableCell({
-                width: { size: w[j], type: WidthType.DXA },
-                margins: { top: 60, bottom: 60, left: 100, right: 100 },
-                borders: { top: LINE, bottom: LINE, left: LINE, right: LINE },
-                shading:
-                  (header && i === 0) || (!header && j === 0) ? { type: ShadingType.CLEAR, fill: 'EEF2F5' } : undefined,
-                children: [para(c || '', { bold: (header && i === 0) || (!header && j === 0), size: 19 })],
-              }),
-          ),
-        }),
-    ),
+    .map((line, i) => new TextRun({ text: line, break: i ? 1 : 0, ...style }));
+const link = (href, children) =>
+  href.startsWith('#')
+    ? new InternalHyperlink({ anchor: href.slice(1), children })
+    : new ExternalHyperlink({ link: href, children });
+const para = (children, rest = {}) => new Paragraph({ children, spacing: { after: 80 }, ...rest });
+const cellRuns = (value, style) =>
+  value?.href ? [link(value.href, runs(value.text, { ...style, ...LINK }))] : runs(value, style);
+/** A heading that links can jump to. */
+const title = (text, level, id) =>
+  new Paragraph({
+    heading: level,
+    keepNext: true,
+    spacing: { before: 260, after: 100 },
+    children: id ? [new Bookmark({ id, children: runs(text) })] : runs(text),
   });
-}
 
 /** Width and height of a PNG, JPG or GIF, read from the start of the file. */
 export function pictureSize(b, type) {
@@ -6483,266 +6725,235 @@ export function pictureSize(b, type) {
   return null;
 }
 
-const MAX_WIDTH = 600;
-const MAX_HEIGHT = 640;
-
-/** The pictures of one step: those from the procedure, then those added as evidence. */
-async function picturesOf(step, getPicture) {
-  const html = [
-    step.warning,
-    step.where,
-    step.action,
-    step.body,
-    step.expected,
-    step.ifNot,
-    step.evidence,
-    step.note,
-  ].join(' ');
-  const fromText = [...html.matchAll(/\/api\/assets\/([0-9a-f]{40})/g)].map((m) => ({ id: m[1] }));
-  const fromTeam = step.proof.map((p) => ({
-    id: p.id,
-    caption: `Evidence added by ${p.by}, ${p.at.replace('T', ' ').slice(0, 16)} (UTC)`,
-  }));
-  const out = [];
-  for (const { id, caption } of [...fromText, ...fromTeam]) {
-    const picture = await getPicture(id);
-    const size = picture && pictureSize(picture.data, picture.type);
-    if (!size?.width || !size.height) {
-      out.push(para('(A picture is here in the app.)'));
-      continue;
-    }
-    const scale = Math.min(1, MAX_WIDTH / size.width, MAX_HEIGHT / size.height);
-    const type = picture.type.replace('image/', '').replace('jpeg', 'jpg');
-    out.push(
-      new Paragraph({
-        spacing: { before: 120, after: 60 },
-        children: [
-          new ImageRun({
-            type,
-            data: picture.data,
-            transformation: { width: Math.round(size.width * scale), height: Math.round(size.height * scale) },
-          }),
-        ],
-      }),
-    );
-    if (caption) out.push(para(caption, { size: 18 }));
-  }
-  return out;
+const MAX_WIDTH = 520;
+const MAX_HEIGHT = 600;
+function picture(file) {
+  const size = file && pictureSize(file.data, file.type);
+  if (!size?.width || !size.height) return para(runs('(A picture is here in the app.)'));
+  const scale = Math.min(1, MAX_WIDTH / size.width, MAX_HEIGHT / size.height);
+  return para([
+    new ImageRun({
+      type: file.type.replace('image/', '').replace('jpeg', 'jpg'),
+      data: file.data,
+      transformation: { width: Math.round(size.width * scale), height: Math.round(size.height * scale) },
+    }),
+  ]);
 }
 
-/** getPicture(id) returns { data, type } for a stored picture. */
-export async function toWord(v, getPicture) {
-  const r = v.release;
-  const when = (s) => (s ? s.replace('T', ' ').slice(0, 16) : '');
-  const kids = [
-    new Paragraph({ text: r.title, heading: HeadingLevel.TITLE }),
-    para(`Deployment runbook ${v.number}`, { size: 24 }),
-    table(
-      [
-        ['Status', v.statusLabel + (v.closure ? `, ${v.closure.outcomeLabel}` : '')],
-        ['Change number', r.changeNumber || 'Not entered'],
-        ['Release ticket', r.jiraKey || 'None'],
-        ['Release type', r.type],
-        ['Release branch', r.branch || 'Not given'],
-        ['Downtime', r.downtime ? 'Yes' : 'No'],
-        ...(r.clusters || []).map((c) => [`${c.env} cluster`, c.value]),
-        ['UAT date', r.dates?.uat || ''],
-        ['PROD date', r.dates?.prod || 'Not set'],
-        ['Change window', [when(r.windowStart), when(r.windowEnd)].filter(Boolean).join(' to ') || 'Not set'],
-        ['Deployer', r.deployer || 'Not set'],
-        ['Backout owner', r.backoutOwner || 'Not set'],
-      ],
-      [3, 7],
-      false,
-    ),
-  ];
-  if (v.closure)
-    kids.push(
-      head('Result', HeadingLevel.HEADING_1),
-      para(v.closure.summary),
-      para(`Closed by ${v.closure.by} on ${when(v.closure.at)} (UTC)`),
-      ...(v.closure.exceptions ? [para(`Open items accepted at closure: ${v.closure.exceptions}`)] : []),
-    );
-  if (v.gaps.length)
-    kids.push(
-      head('Still missing', HeadingLevel.HEADING_1),
-      table(
-        [
-          ['Importance', 'What'],
-          ...[...v.gaps]
-            .sort((a, b) => (a.level === 'stop' ? 0 : 1) - (b.level === 'stop' ? 0 : 1))
-            .map((g) => [g.level === 'stop' ? 'Must fix' : 'Check', g.text]),
-        ],
-        [2, 8],
-      ),
-    );
-  kids.push(
-    head('What is being deployed', HeadingLevel.HEADING_1),
-    table(
-      [
-        ['Name', 'Build', 'Last good PROD build', 'Jira'],
-        ...r.targets.map((t) => [
-          t.name,
-          t.build || 'Not entered',
-          v.last[t.id]?.PROD ? `${v.last[t.id].PROD.build} (${v.last[t.id].PROD.at.slice(0, 10)})` : 'Not recorded',
-          t.jiras.join(', '),
-        ]),
-      ],
-      [3, 2, 3, 3],
-    ),
-  );
-  for (const t of r.targets)
-    if (t.plugins?.length)
-      kids.push(
-        head(`Plugin versions: ${t.name}`, HeadingLevel.HEADING_2),
-        table(
-          [['Package', 'Version', 'Integrity'], ...t.plugins.map((p) => [p.package, p.version, p.integrity])],
-          [3, 1.4, 5],
-        ),
-      );
-  if (r.items?.length)
-    kids.push(
-      head('Changes in this release', HeadingLevel.HEADING_1),
-      table(
-        [
-          ['Change', 'Jira', 'Assignee', 'Comments'],
-          ...r.items.map((i) => [i.feature, i.jira.join(', '), i.assignee, i.comments]),
-        ],
-        [4, 2, 1.6, 3],
-      ),
-    );
-  kids.push(
-    head('Deployment record', HeadingLevel.HEADING_1),
-    table(
-      [
-        ['Name', 'Environment', 'Build', 'Result', 'By', 'Time (UTC)'],
-        ...r.targets.flatMap((t) =>
-          Object.entries(v.matrix[t.id] || {}).map(([e, m]) => [
-            t.name,
-            e,
-            m.build || '',
-            m.statusLabel,
-            m.by || '',
-            when(m.at),
-          ]),
-        ),
-      ],
-      [3, 1.8, 1.3, 1.8, 1.8, 2],
-    ),
-  );
+// Columns that need more or less room than the others.
+const WIDTHS = {
+  Order: 0.6,
+  Variable: 2,
+  Restart: 0.8,
+  Needed: 0.8,
+  Version: 0.8,
+  Integrity: 3,
+  For: 2.5,
+  Name: 1.6,
+  'What it is': 3.5,
+  Update: 2,
+  Comment: 1.6,
+};
+function table(columns, rows) {
+  const parts = columns.map((c) => WIDTHS[c] || 1.2);
+  const total = parts.reduce((a, b) => a + b, 0);
+  const widths = parts.map((p) => Math.round((p / total) * PAGE_WIDTH));
+  const row = (cells, isHeader) =>
+    new TableRow({
+      tableHeader: isHeader,
+      cantSplit: true,
+      children: cells.map((value, i) => cell(widths[i], value, isHeader)),
+    });
+  return grid(widths, [row(columns, true), ...rows.map((r) => row(r, false))]);
+}
+const grid = (widths, rows, line = LINE) =>
+  new Table({
+    borders: { ...allSides(line), insideHorizontal: line, insideVertical: line },
+    width: { size: PAGE_WIDTH, type: WidthType.DXA },
+    columnWidths: widths,
+    layout: TableLayoutType.FIXED,
+    rows,
+  });
+const cell = (width, value, isHeader) =>
+  new TableCell({
+    width: { size: width, type: WidthType.DXA },
+    margins: { top: 60, bottom: 60, left: 100, right: 100 },
+    borders: allSides(LINE),
+    shading: isHeader ? fill(BAND) : undefined,
+    children: [para(cellRuns(value, { size: 19, bold: isHeader }), { spacing: { after: 0 } })],
+  });
 
-  const groups = [
-    ['before', 'Before the change window'],
-    ['during', 'During the change window'],
-    ['after', 'After the deployment'],
-    ['if-needed', 'Only if needed'],
-  ];
-  for (const [w, label] of groups) {
-    const ps = v.phases.filter((p) => p.when === w);
-    if (!ps.length) continue;
-    kids.push(new Paragraph({ text: label, heading: HeadingLevel.HEADING_1, pageBreakBefore: true }));
-    for (const p of ps) {
-      kids.push(head(p.title, HeadingLevel.HEADING_2));
-      const t = p.showVariables && r.targets.find((x) => x.id === p.targetId);
-      if (t?.variables?.length)
-        kids.push(
-          table(
-            [
-              ['Variable', 'Type', 'DEV', 'UAT', 'PROD', 'COB'],
-              ...t.variables.map((x) => [
-                x.name,
-                x.type,
-                ...['DEV', 'UAT', 'PROD', 'COB'].map((e) => (x.sensitive ? 'In Vault' : x.values?.[e] || '')),
-              ]),
-            ],
-            [3, 0.8, 2, 2, 2, 2],
-          ),
-        );
-      if (p.showDatabase)
-        kids.push(
-          para(`Change: ${r.database.notes || 'Not described'}`),
-          para(`How to reverse it: ${r.database.rollback || 'Not described'}`),
-        );
-      for (const s of p.steps) {
-        kids.push(head(`${s.id}  ${s.title}`, HeadingLevel.HEADING_3));
-        const rows = [
-          ['Before you start', s.warning],
-          ['When', s.when],
-          ['Where', s.where],
-          ['Do', s.action],
-          ['Details', s.body],
-          ['Expected', s.expected],
-          ['If not', s.ifNot],
-          ['Evidence', s.evidence],
-        ]
-          .map(([k, h]) => [k, h ? textOf(h) : ''])
-          .filter(([, t]) => t);
-        rows.push(['Status', [STATUS[s.status], s.by, when(s.at), s.comment].filter(Boolean).join(', ')]);
-        kids.push(table(rows, [2, 8], false), ...(await picturesOf(s, getPicture)));
-      }
+/** Turns the HTML of a step into Word paragraphs: text, lists, commands, tables and pictures. */
+function fromHtml(html, pictures, keepNext) {
+  const out = [];
+  let line = []; // the words of the paragraph that is being read
+  const finish = (rest) => {
+    if (line.length) out.push(para(line, { keepNext, ...rest }));
+    line = [];
+  };
+  const inline = (node, style) => {
+    if (node.nodeType === 3) {
+      const words = unesc(node.rawText).replace(/\s+/g, ' ');
+      if (words.trim() || (words && line.length)) line.push(new TextRun({ text: words, ...style }));
+      return;
     }
-  }
-  kids.push(
-    head('Sign-offs', HeadingLevel.HEADING_1),
-    table(
-      [
-        ['Role', 'Decision', 'Name', 'Time (UTC)', 'Comment'],
-        ...v.signoffs.map((s) => [s.role, s.statusLabel, s.name || '', when(s.at), s.comment || '']),
-      ],
-      [2, 2, 2, 2, 4],
-    ),
-  );
-  if (v.updates.length)
-    kids.push(
-      head('Updates from the team', HeadingLevel.HEADING_1),
-      table(
-        [['Time (UTC)', 'From', 'Update'], ...v.updates.map((u) => [when(u.at), `${u.by} (${u.role})`, u.text])],
-        [2, 3, 7],
-      ),
-    );
-  kids.push(
-    head('Documents used', HeadingLevel.HEADING_1),
-    table(
-      [
-        ['Document', 'Version'],
-        ...v.documents.map((d) => [d.name + (d.starter ? ' (built-in example)' : ''), String(d.version)]),
-      ],
-      [8, 2],
-    ),
-  );
-  kids.push(
-    head('Activity record', HeadingLevel.HEADING_1),
-    table([['Time (UTC)', 'Who', 'What'], ...v.log.map((l) => [when(l.at), l.by, l.text])], [2, 2, 8]),
-  );
+    const tag = node.rawTagName?.toLowerCase();
+    if (tag === 'br') return void line.push(new TextRun({ break: 1 }));
+    if (tag === 'a' && node.getAttribute('href')) {
+      const text = [new TextRun({ text: unesc(node.textContent), ...style, ...LINK })];
+      return void line.push(link(unesc(node.getAttribute('href')), text));
+    }
+    if (tag === 'img' || BLOCKS.has(tag)) return void block(node, style);
+    const next = { ...style };
+    if (['strong', 'b', 'th'].includes(tag)) next.bold = true;
+    if (['em', 'i'].includes(tag)) next.italics = true;
+    if (tag === 'code') Object.assign(next, MONO, { shading: fill(BAND) });
+    if (/^ph(-need)?$/.test(node.getAttribute?.('class') || '')) Object.assign(next, { bold: true, color: '8A4B00' });
+    for (const child of node.childNodes) inline(child, next);
+  };
+  const block = (node, style) => {
+    const tag = node.rawTagName.toLowerCase();
+    finish();
+    if (tag === 'img') {
+      const id = /\/api\/assets\/([0-9a-f]{40})/.exec(node.getAttribute('src') || '')?.[1];
+      out.push(picture(pictures.get(id)));
+    } else if (tag === 'pre') {
+      const text = unesc(node.innerHTML.replace(/<br[^>]*>/gi, '\n').replace(/<[^>]+>/g, '')).replace(/\n$/, '');
+      out.push(para(runs(text, MONO), { keepNext, shading: fill(BAND), spacing: { before: 40, after: 100 } }));
+    } else if (tag === 'ul' || tag === 'ol') {
+      const items = node.childNodes.filter((n) => n.rawTagName?.toLowerCase() === 'li');
+      const first = Number(node.getAttribute('start')) || 1;
+      items.forEach((item, i) => {
+        line.push(new TextRun({ text: tag === 'ol' ? `${first + i}.  ` : '•  ' }));
+        for (const child of item.childNodes) {
+          if (child.rawTagName?.toLowerCase() === 'p') for (const part of child.childNodes) inline(part, style);
+          else inline(child, style);
+        }
+        finish({ indent: { left: 360, hanging: 280 } });
+      });
+    } else if (tag === 'tr') {
+      node.childNodes
+        .filter((n) => n.rawTagName)
+        .forEach((c, i) => {
+          if (i) line.push(new TextRun({ text: '  |  ' }));
+          const bold = c.rawTagName.toLowerCase() === 'th' ? { bold: true } : {};
+          line.push(new TextRun({ text: unesc(c.textContent).replace(/\s+/g, ' ').trim(), ...style, ...bold }));
+        });
+      finish();
+    } else {
+      const bold = /^h\d$/.test(tag) ? { bold: true } : {};
+      for (const child of node.childNodes) inline(child, { ...style, ...bold });
+      finish();
+    }
+  };
+  for (const node of dom(html).childNodes) inline(node, {});
+  finish();
+  return out;
+}
+const BLOCKS = new Set('p div h1 h2 h3 h4 h5 h6 ul ol li pre table thead tbody tr blockquote hr'.split(' '));
 
+/** One step: the title, then one row for each part, with its label on the left. */
+function step(s, pictures) {
+  const row = (label, children, isLast) =>
+    new TableRow({
+      children: [
+        [LABEL_WIDTH, para(runs(label, { bold: true, color: '52607A' }), { keepNext: !isLast })],
+        [PAGE_WIDTH - LABEL_WIDTH, ...children],
+      ].map(
+        ([width, ...content], i) =>
+          new TableCell({
+            width: { size: width, type: WidthType.DXA },
+            margins: { top: 30, bottom: 30, left: i ? 100 : 0, right: 60 },
+            borders: allSides(NONE),
+            shading: label === 'Before you start' && i ? fill('FFF6E6') : undefined,
+            children: content,
+          }),
+      ),
+    });
+  // A step stays on one page when it fits: every part is kept together with the next one.
+  const rows = s.parts.map(([label, html], i) => {
+    const isLast = i === s.parts.length - 1 && !s.result;
+    const content = fromHtml(html, pictures, !isLast);
+    return row(label, content.length ? content : [para([])], isLast);
+  });
+  if (s.result) rows.push(row('Result', [para(runs(s.result))], true));
+  return [
+    title(`${s.number}  ${s.title}`, HeadingLevel.HEADING_3, s.id),
+    ...(rows.length ? [grid([LABEL_WIDTH, PAGE_WIDTH - LABEL_WIDTH], rows, NONE)] : []),
+    ...s.pictures.flatMap((p) => [picture(pictures.get(p.id)), para(runs(p.caption, { size: 18 }))]),
+  ];
+}
+
+function block(b, pictures) {
+  if (b.type === 'step') return step(b, pictures);
+  if (b.type === 'heading') return [title(b.text, HeadingLevel.HEADING_2)];
+  if (b.type === 'table') return [table(b.columns, b.rows), para([])];
+  return [para(runs(b.text))];
+}
+
+const section = (s, pictures) => [
+  title(`${s.number}. ${s.title}`, HeadingLevel.HEADING_1, s.id),
+  ...(s.about ? [para(runs(s.about, { color: '52607A' }))] : []),
+  ...s.blocks.flatMap((b) => block(b, pictures)),
+  para([link('#top', runs('Back to top', LINK))], { spacing: { before: 160, after: 240 } }),
+];
+
+/** pictures: Map of id -> { data, type }. */
+export async function toWord(outline, pictures) {
+  const factWidths = [2600, PAGE_WIDTH - 2600];
+  const facts = outline.facts.map(
+    ([label, value]) =>
+      new TableRow({
+        cantSplit: true,
+        children: [cell(factWidths[0], label, true), cell(factWidths[1], value, false)],
+      }),
+  );
+  const contents = outline.groups.flatMap((g) => [
+    para(runs(g.label, { bold: true, color: '52607A' }), { keepNext: true, spacing: { before: 140, after: 40 } }),
+    ...g.sections.map((s) =>
+      para([link(`#${s.id}`, runs(`${s.number}. ${s.title}`, LINK))], {
+        indent: { left: 280 },
+        spacing: { after: 30 },
+      }),
+    ),
+  ]);
+  const children = [
+    para(runs(`Deployment runbook ${outline.number}`, { color: '52607A' })),
+    new Paragraph({
+      heading: HeadingLevel.TITLE,
+      spacing: { after: 160 },
+      children: [new Bookmark({ id: 'top', children: runs(outline.title) })],
+    }),
+    ...(outline.overview ? [para(runs(outline.overview))] : []),
+    grid(factWidths, facts),
+    title('Contents', HeadingLevel.HEADING_1, 'contents'),
+    ...contents,
+    ...outline.groups.flatMap((g) => g.sections).flatMap((s) => section(s, pictures)),
+  ];
+  const headingStyle = (size, color = NAVY) => ({ run: { size, bold: true, color } });
+  const footer = new Paragraph({
+    children: [
+      new TextRun({ text: `${outline.number}   Page `, size: 17 }),
+      new TextRun({ children: [PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES], size: 17 }),
+    ],
+  });
   const doc = new Document({
     creator: 'Orion Runbook',
-    title: r.title,
+    title: outline.title,
     styles: {
       default: {
-        document: { run: { font: 'Calibri', size: 21 } },
-        title: { run: { size: 44, bold: true, color: '16324A' } },
-        heading1: { run: { size: 30, bold: true, color: '16324A' } },
-        heading2: { run: { size: 25, bold: true, color: '16324A' } },
-        heading3: { run: { size: 22, bold: true } },
+        document: { run: { font: 'Calibri', size: 22 } },
+        title: headingStyle(44),
+        heading1: headingStyle(32),
+        heading2: headingStyle(26),
+        heading3: headingStyle(23, '172033'),
       },
     },
     sections: [
       {
         properties: { page: { margin: { top: 1000, bottom: 1000, left: 1100, right: 1100 } } },
-        footers: {
-          default: new Footer({
-            children: [
-              new Paragraph({
-                children: [
-                  new TextRun({ text: `${v.number}  Page `, size: 17 }),
-                  new TextRun({ children: [PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES], size: 17 }),
-                ],
-              }),
-            ],
-          }),
-        },
-        children: kids,
+        footers: { default: new Footer({ children: [footer] }) },
+        children,
       },
     ],
   });
@@ -6761,7 +6972,8 @@ export function gapsOf(rb, { settings, catalog, last }) {
   const add = (level, text, area) => g.push({ level, text, area });
   const r = rb.release;
   if (!r.changeNumber) add('stop', 'No change number (CHG). PROD and COB cannot start without it.', 'header');
-  if (!r.deployer) add('stop', 'Nobody is named as the deployer.', 'header');
+  if (!r.deployer) add('stop', 'Nobody is named as the main deployer.', 'header');
+  if (!r.secondDeployer) add('warn', 'Nobody is named as the secondary deployer.', 'header');
   if (!r.backoutOwner) add('stop', 'Nobody is named as the backout owner, who decides on a rollback.', 'header');
   if (!r.dates?.prod) add('warn', 'No PROD release date.', 'header');
   if (!r.windowStart || !r.windowEnd) add('warn', 'The change window start and end are not set.', 'header');
@@ -7149,6 +7361,314 @@ function documentsUsed(phases) {
   return [...used.values()];
 }
 
+/server/runbook/outline.js
+// The finished runbook as one list of sections, in reading order. The Word file, the HTML file and the
+// PDF are all made from this, so they always say the same. It holds what a reader needs to do the
+// deployment. Where a step came from, and what is still missing, stays in the app.
+//
+// outline  { number, title, overview, facts: [[label, cell]], groups: [{ label, sections }] }
+// section  { id, number, title, about, blocks }
+// block    { type: 'text', text } | { type: 'heading', text } | { type: 'table', columns, rows }
+//          | { type: 'step', id, number, title, parts: [[label, html]], pictures: [{ id, caption }], result }
+// cell     text, or { text, href }. A href that starts with # is a place in the same document.
+import { ENVS, STEP_STATUS } from '../helpers.js';
+import { esc } from '../html.js';
+import { VAR_TYPES } from './generate.js';
+
+const TYPE = { planned: 'Planned release', maintenance: 'Maintenance (package upgrades)', hotfix: 'Hotfix' };
+const GROUPS = [
+  ['before', 'Before the change window'],
+  ['during', 'During the change window'],
+  ['after', 'Testing and checks after the deployment'],
+  ['if-needed', 'Only if something fails'],
+];
+const NOT_WRITTEN = 'The steps for this part are not written yet. Ask the main deployer before you go on.';
+
+const text = (value) => ({ type: 'text', text: value });
+const heading = (value) => ({ type: 'heading', text: value });
+const table = (columns, rows) => ({ type: 'table', columns, rows });
+const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const names = (targets) => targets.map((t) => t.name).join(', ');
+
+/** 2026-12-29 or 2026-12-29T18:00 as "Dec 29, 2026" or "Dec 29, 2026, 6:00 PM". The time is not moved to another zone. */
+export function dateText(value) {
+  if (!value) return '';
+  const hasTime = value.includes('T');
+  const date = new Date(hasTime ? `${value.slice(0, 16)}Z` : `${value}T00:00Z`);
+  return date.toLocaleString('en-US', {
+    timeZone: 'UTC',
+    dateStyle: 'medium',
+    ...(hasTime ? { timeStyle: 'short' } : {}),
+  });
+}
+const recordedAt = (value) => (value ? `${dateText(value)} UTC` : '');
+
+/** Commands that are typed as a normal line in the Word procedure are shown as commands. */
+const COMMAND =
+  /<p>((?:\$ |curl |oc |kubectl |helm |git (?:clone|checkout|pull|push|tag|add|commit|merge)\b)[\s\S]*?)<\/p>/g;
+const showCommands = (html) => html.replace(COMMAND, '<pre><code>$1</code></pre>');
+
+export function outlineOf(v, { jiraBase = '' } = {}) {
+  const r = v.release;
+  const tickets = ticketsOf(r, jiraBase);
+  const phases = (when) => v.phases.filter((p) => p.when === when).map((p) => phaseSection(v, p));
+  const groups = [
+    { label: 'This release', sections: [deployed(v), updates(r)] },
+    ...GROUPS.map(([when, label]) => ({ label, sections: phases(when) })),
+    { label: 'Records', sections: [record(v), signoffs(v), teamUpdates(v), result(v), tickets] },
+  ]
+    .map((g) => ({ ...g, sections: g.sections.filter(Boolean) }))
+    .filter((g) => g.sections.length);
+
+  numberAll(groups);
+  linkSteps(groups);
+  return { number: v.number, title: r.title, overview: r.overview, facts: factsOf(r, tickets), groups };
+}
+
+function factsOf(r, tickets) {
+  const builds = r.targets.filter((t) => t.build).map((t) => `${t.name}: ${t.build}`);
+  return [
+    ['Change number', r.changeNumber || 'Not entered yet'],
+    ['Type of deployment', TYPE[r.type]],
+    ['Build number', builds.join('\n')],
+    ['Main deployer', r.deployer || 'Not named yet'],
+    ['Secondary deployer', r.secondDeployer || 'Not named yet'],
+    ['Backout owner', r.backoutOwner],
+    ['Change window', [r.windowStart, r.windowEnd].filter(Boolean).map(dateText).join(' to ')],
+    ['UAT date', dateText(r.dates?.uat)],
+    ['PROD date', dateText(r.dates?.prod)],
+    ['Release branch', r.branch],
+    ['Downtime', r.downtime ? 'Yes' : 'No'],
+    ...(r.clusters || []).map((c) => [`${c.env} cluster`, c.value]),
+    ['Jira tickets', tickets && { text: `${count(tickets.ticketCount, 'ticket')}, listed at the end`, href: '#jira' }],
+  ].filter(([, value]) => value);
+}
+
+function deployed(v) {
+  const { targets } = v.release;
+  const services = targets.filter((t) => t.kind !== 'rhdh').length;
+  const rhdh = targets.length > services;
+  const what = [services && count(services, 'service'), rhdh && 'RHDH'].filter(Boolean).join(' and ');
+  const anyBuild = targets.some((t) => t.build);
+  const lastGood = (t) => v.last[t.id]?.PROD?.build || 'Not recorded';
+  const plugins = targets.flatMap((t) => t.plugins || []);
+  return {
+    id: 'deployed',
+    title: 'What is being deployed',
+    about: what ? `${what}, in this order.` : 'Nothing is chosen yet.',
+    blocks: [
+      targets.length &&
+        table(
+          ['Order', 'Name', ...(anyBuild ? ['Build'] : []), 'Roll back to build', 'Restart'],
+          targets.map((t, i) => [
+            String(i + 1),
+            t.name,
+            ...(anyBuild ? [t.build] : []),
+            lastGood(t),
+            t.flags.restart ? 'Yes' : 'No',
+          ]),
+        ),
+      plugins.length && heading('Plugin versions'),
+      plugins.length &&
+        table(
+          ['Package', 'Version', 'Integrity'],
+          plugins.map((p) => [p.package, p.version, p.integrity]),
+        ),
+    ].filter(Boolean),
+  };
+}
+
+/** Is there a Vault, configuration or database update? And which values change. */
+function updates(r) {
+  const secret = r.targets.filter((t) => t.flags.secret || t.variables?.some((x) => x.sensitive));
+  const config = r.targets.filter((t) => t.flags.config || t.variables?.some((x) => !x.sensitive));
+  const row = (label, targets) => [label, targets.length ? 'Yes' : 'No', names(targets)];
+  return {
+    id: 'updates',
+    title: 'Vault, configuration and database updates',
+    blocks: [
+      table(
+        ['Update', 'Needed', 'For'],
+        [
+          row('Vault secrets', secret),
+          row('Configuration (ConfigMap)', config),
+          ['Database', r.database?.needed ? 'Yes' : 'No', r.database?.needed ? r.database.notes : ''],
+        ],
+      ),
+      ...r.targets
+        .filter((t) => t.variables?.length)
+        .flatMap((t) => [
+          heading(`Variables of ${t.name}`),
+          table(
+            ['Variable', 'Change', ...ENVS],
+            t.variables.map((x) => [
+              x.name + (x.oldName ? `\nwas ${x.oldName}` : ''),
+              VAR_TYPES[x.type],
+              ...ENVS.map((env) => (x.sensitive ? 'In Vault' : x.values?.[env] || '')),
+            ]),
+          ),
+        ]),
+    ],
+  };
+}
+
+function phaseSection(v, phase) {
+  const r = v.release;
+  const suffix = (s) => (phase.id === 'close' ? r.targets.find((t) => t.id === s.targetId)?.name : '');
+  const toBlock = (s) => stepBlock(s, suffix(s));
+  const blocks = [];
+  if (phase.showDatabase)
+    blocks.push(
+      text(`Change: ${r.database.notes || 'Not described yet'}`),
+      text(`How to reverse it: ${r.database.rollback || 'Not described yet'}`),
+    );
+  const own = phase.steps.filter((s) => s.key.startsWith('post~ticket~')); // tests asked for in the release ticket
+  const usual = phase.steps.filter((s) => !own.includes(s));
+  if (own.length) {
+    blocks.push(heading('Tests for this release'), ...own.map((s) => ({ ...toBlock(s), parts: [] })));
+    blocks.push(heading('Checks for every release'));
+  }
+  blocks.push(...usual.map(toBlock));
+  if (phase.references.length) blocks.push(heading('Commands for these steps'), ...phase.references.map(toBlock));
+  return {
+    id: phase.id.replace(/[^\w-]/g, '-'),
+    title: phase.title,
+    about: phase.manual ? 'This service is deployed by hand. Check that these steps fit it before you start.' : '',
+    blocks,
+  };
+}
+
+function stepBlock(s, suffix) {
+  if (s.missing) return text(NOT_WRITTEN);
+  const parts = [
+    ['Before you start', s.warning],
+    ['When', s.when],
+    ['Where', s.where],
+    ['Do', [s.action, s.body].filter(Boolean).join('')],
+    ['Expected', s.expected],
+    ['If not', s.ifNot],
+    ['Evidence', s.evidence],
+    ['Note', s.note],
+  ];
+  const started = s.status !== 'todo';
+  return {
+    type: 'step',
+    sourceId: s.id,
+    title: s.title + (suffix ? `: ${suffix}` : ''),
+    parts: parts.filter(([, html]) => html).map(([label, html]) => [label, showCommands(html)]),
+    pictures: s.proof.map((p) => ({ id: p.id, caption: `Added by ${p.by}, ${recordedAt(p.at)}` })),
+    result: started
+      ? [STEP_STATUS[s.status], s.by, recordedAt(s.at), s.comment].filter(Boolean).join(', ')
+      : s.comment || '',
+  };
+}
+
+function record(v) {
+  const rows = v.release.targets.flatMap((t) =>
+    Object.entries(v.matrix[t.id] || {})
+      .filter(([, d]) => d.status !== 'none')
+      .map(([env, d]) => [t.name, env, d.build, d.statusLabel, d.by, recordedAt(d.at), d.note]),
+  );
+  return (
+    rows.length && {
+      id: 'record',
+      title: 'Deployment results',
+      blocks: [table(['Name', 'Environment', 'Build', 'Result', 'By', 'Time', 'Note'], rows)],
+    }
+  );
+}
+
+const signoffs = (v) => ({
+  id: 'signoffs',
+  title: 'Sign-offs',
+  blocks: [
+    table(
+      ['Role', 'Decision', 'Name', 'Time', 'Comment'],
+      v.signoffs.map((s) => [s.role, s.statusLabel, s.name, recordedAt(s.at), s.comment]),
+    ),
+  ],
+});
+
+const teamUpdates = (v) =>
+  v.updates.length && {
+    id: 'team-updates',
+    title: 'Updates from the team',
+    blocks: [
+      table(
+        ['Time', 'From', 'Update'],
+        v.updates.map((u) => [recordedAt(u.at), `${u.by} (${u.role})`, u.text]),
+      ),
+    ],
+  };
+
+const result = (v) =>
+  v.closure && {
+    id: 'result',
+    title: `Result: ${v.closure.outcomeLabel}`,
+    blocks: [
+      text(v.closure.summary),
+      text(`Closed by ${v.closure.by}, ${recordedAt(v.closure.at)}`),
+      v.closure.exceptions && text(`Open items accepted: ${v.closure.exceptions}`),
+    ].filter(Boolean),
+  };
+
+/** Every Jira ticket of the release once, with a link. */
+function ticketsOf(r, jiraBase) {
+  const about = new Map();
+  const add = (key, what, assignee = '') => {
+    if (!key) return;
+    const known = about.get(key);
+    if (!known) about.set(key, { what, assignee });
+    else if (!known.what) Object.assign(known, { what, assignee });
+  };
+  add(r.jiraKey, 'Release ticket');
+  for (const item of r.items || []) for (const key of item.jira) add(key, item.feature, item.assignee);
+  for (const t of r.targets) for (const key of t.jiras) add(key, t.name);
+  for (const key of r.regression || []) add(key, 'Regression test');
+  if (!about.size) return null;
+  const link = (key) => (jiraBase ? { text: key, href: `${jiraBase}/browse/${key}` } : key);
+  const rows = [...about].map(([key, { what, assignee }]) => [link(key), what, assignee]);
+  return {
+    id: 'jira',
+    title: `Jira tickets (${about.size})`,
+    ticketCount: about.size,
+    blocks: [table(['Ticket', 'What it is', 'Assignee'], rows)],
+  };
+}
+
+function numberAll(groups) {
+  groups
+    .flatMap((g) => g.sections)
+    .forEach((section, i) => {
+      section.number = i + 1;
+      section.blocks
+        .filter((b) => b.type === 'step')
+        .forEach((step, j) => {
+          step.number = `${section.number}.${j + 1}`;
+          step.id = `step-${section.number}-${j + 1}`;
+        });
+    });
+}
+
+/** The procedures name other steps by their own ID, such as SVC-CFG-12. Here that becomes a link to step 5.3. */
+function linkSteps(groups) {
+  const sections = groups.flatMap((g) => g.sections);
+  const stepsOf = (section) => section.blocks.filter((b) => b.type === 'step');
+  const all = sections.flatMap(stepsOf);
+  for (const section of sections) {
+    const own = stepsOf(section);
+    const find = (id) => own.find((s) => s.sourceId === id) || all.find((s) => s.sourceId === id);
+    for (const step of own)
+      step.parts = step.parts.map(([label, html]) => [
+        label,
+        html.replace(/(<[^>]*>)|(?:\bstep )?\b([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d+(?:\.\d+)*)\b/gi, (all, tag, id) => {
+          const other = id && find(id);
+          return other ? `<a href="#${other.id}">step ${esc(other.number)}</a>` : all;
+        }),
+      ]);
+  }
+}
+
 /server/runbook/placeholders.js
 // Replaces <NAMES> in the steps with the values of this release.
 import { esc } from '../html.js';
@@ -7169,6 +7689,7 @@ export function valuesFor(rb, targetId, catalog, settings, last) {
     RELEASE_DATE: r.dates?.prod,
     RELEASE_BRANCH: r.branch,
     DEPLOYER: r.deployer,
+    SECONDARY_DEPLOYER: r.secondDeployer,
     BACKOUT_OWNER: r.backoutOwner,
     PROCESS_OWNER: r.processOwner,
   };
@@ -7272,9 +7793,9 @@ export function cleanRelease(sent, catalog, oldRelease = {}) {
       .filter((c) => c.value),
     validation: texts(b.validation, 1000).slice(0, 40),
     deployer: str(b.deployer, 120),
+    secondDeployer: str(b.secondDeployer, 120),
     backoutOwner: str(b.backoutOwner, 120),
     processOwner: str(b.processOwner, 120),
-    commsChannel: str(b.commsChannel, 120),
     dates: Object.fromEntries(['dev', 'prCall', 'uat', 'prod'].map((key) => [key, dateOrEmpty(b.dates?.[key])])),
     windowStart: dateTimeOrEmpty(b.windowStart),
     windowEnd: dateTimeOrEmpty(b.windowEnd),
@@ -8580,7 +9101,7 @@ Example: the release ticket gets a new line, `Rollback Plan : text`.
    - A row or column in the Confluence table: see `server/sources/confluence.js`.
 2. **Put it in the draft.** `server/runbook/analyse.js`: copy the value to the draft release.
 3. **Allow it to be saved.** `server/runbook/release.js`, `cleanRelease`: add the field. A field that is not listed there is dropped.
-4. **Show it.** `web/src/release-form.jsx` to edit it (also add it to `EMPTY_RELEASE`), and `web/src/runbook-overview.jsx` to show it. For the Word file: `server/runbook/export-word.js`.
+4. **Show it.** `web/src/release-form.jsx` to edit it (also add it to `EMPTY_RELEASE`), and `web/src/runbook-overview.jsx` to show it. For the Word, PDF and HTML files: `factsOf` in `server/runbook/outline.js`.
 5. **Use it in steps** (optional). `server/runbook/placeholders.js`, `valuesFor`: add `ROLLBACK_PLAN: r.rollbackPlan`. `<ROLLBACK_PLAN>` in a Word document is then filled in.
 6. **Warn when it is missing** (optional). `server/runbook/gaps.js`.
 7. **Test it.** Add the line to `rfp` in `test/fixtures.js` and check it in `test/parts.test.js`. Use made-up names, never real tickets.
@@ -9380,6 +9901,24 @@ test('closing needs reasons, then feeds the next runbook', async () => {
   assert.equal(d.body.subarray(0, 2).toString(), 'PK');
   // The screenshot from the Word procedure and the one added as evidence are both in the exported file.
   assert.ok(d.body.toString('latin1').includes('word/media/'), 'pictures are exported');
+  const dashboard = (await call('GET', '/api/dashboard?months=24')).body;
+  assert.ok(dashboard.months.length >= 6 && dashboard.open >= 1);
+  assert.equal(dashboard.good + dashboard.bad, dashboard.deployments);
+  const page = await call('GET', `${u}/export.html`);
+  const html = page.body.toString();
+  assert.match(html, /src="data:image\/png;base64,/, 'the pictures are inside the HTML file');
+  assert.doesNotMatch(html, /\/api\/assets|<script/, 'the file works without the app');
+  assert.match(html, /\/browse\/DEMO-500"/);
+  assert.doesNotMatch(html, /\.docx|Procedures page|built-in example/, 'the documents behind the steps are not named');
+  const ids = new Set([...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
+  const links = [...html.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(
+    links.filter((id) => !ids.has(id)),
+    [],
+    'every link inside the file has a place to go to',
+  );
+  assert.equal(html.split('Back to top').length, html.split('<section').length, 'one at the end of each section');
+  assert.match((await call('GET', `${u}/export.html?print`)).body.toString(), /src="\/print\.js"/);
   assert.equal((await call('POST', `${u}/reopen`, { reason: 'late fix' })).body.status, 'waiting');
 });
 
@@ -9419,8 +9958,36 @@ import path from 'node:path';
 import { loadConfig } from '../server/config.js';
 import { Store } from '../server/store/index.js';
 import { createApp } from '../server/app.js';
+import { DEFAULT_CATALOG } from '../server/catalog.js';
 import { seed } from '../server/seed.js';
 import { issues, rfp, pageStorage, numberedDoc } from './fixtures.js';
+
+/** About a year of made-up PROD deployments, so the Dashboard has something to show. */
+async function addPastReleases(store) {
+  const services = DEFAULT_CATALOG.map((c) => c.id);
+  let seed = 7;
+  const random = (n) => (seed = (seed * 16807) % 2147483647) % n; // the same numbers every time
+  for (let release = 0; release < 30; release++) {
+    const at = new Date(Date.now() - (360 - release * 12) * 86400000).toISOString();
+    const chosen = new Set(Array.from({ length: 1 + random(6) }, () => services[Math.min(random(19), random(19))]));
+    for (const targetId of chosen) {
+      const id = `demo-${release}-${targetId}`;
+      const status = random(12) === 0 ? 'rolled-back' : 'success';
+      const changeNumber = `CHG00${10000 + release}`;
+      await store.put('history', id, {
+        id,
+        targetId,
+        env: 'PROD',
+        build: String(100 + release),
+        status,
+        changeNumber,
+        note: '',
+        by: 'Demo',
+        at,
+      });
+    }
+  }
+}
 
 const fake = http
   .createServer((req, res) => {
@@ -9458,6 +10025,7 @@ const fake = http
     });
     const store = await new Store(config).open();
     await seed(store, config);
+    await addPastReleases(store);
     const port = Number(process.env.PORT || 4610);
     (await createApp({ store, config })).listen(port, '127.0.0.1', () =>
       console.log(
@@ -9949,6 +10517,8 @@ import { redact } from '../server/redact.js';
 import { pageFromText, pageRef, readPage, normDates, sliceByText } from '../server/sources/confluence.js';
 import { emailFromName } from '../server/sources/jira-email.js';
 import { normaliseIssue } from '../server/sources/jira.js';
+import { dashboardOf, lastMonths } from '../server/routes/dashboard.js';
+import { dateText, outlineOf } from '../server/runbook/outline.js';
 import { buildDraft, extractPlugins, readFlags } from '../server/runbook/analyse.js';
 import { DEFAULT_CATALOG as catalog, DEFAULT_SETTINGS as settings, matchName } from '../server/catalog.js';
 import { stepDoc, numberedDoc, pageStorage, issues, rfp, SHA } from './fixtures.js';
@@ -10112,6 +10682,89 @@ test('the Jira e-mail is made from the name', () => {
 test('a Jira Cloud address needs an e-mail', () => {
   assert.equal(loadConfig({ JIRA_BASE: 'https://site.atlassian.net' }).jira.auth, 'basic');
   assert.equal(loadConfig({ JIRA_BASE: 'https://jira.example' }).jira.auth, 'bearer');
+});
+
+test('the finished runbook has numbered sections, and steps link to each other', () => {
+  const step = (id, action, rest) => ({ id, key: id, title: id, action, status: 'todo', proof: [], ...rest });
+  const phase = (id, when, steps) => ({ id, when, title: id, steps, references: [] });
+  const outline = outlineOf(
+    {
+      number: 'RB-1',
+      release: {
+        title: 'R',
+        type: 'hotfix',
+        jiraKey: 'ABC-1',
+        dates: {},
+        windowStart: '2026-12-29T18:00',
+        targets: [{ id: 'a', name: 'A', kind: 'service', jiras: ['ABC-1', 'ABC-2'], flags: { secret: true } }],
+        items: [{ feature: 'Faster', jira: ['ABC-2'], assignee: 'Sam' }],
+      },
+      phases: [
+        phase('pre', 'before', [step('PRE-01', '<p>$ oc get pods</p>'), step('PRE-02', 'Go to step RB-01.')]),
+        phase('rollback', 'if-needed', [
+          step('RB-01', '', { missing: true }),
+          step('RB-02', 'See PRE-01, not PRE-010'),
+        ]),
+      ],
+      matrix: {},
+      last: {},
+      signoffs: [],
+      updates: [],
+    },
+    { jiraBase: 'https://site.example' },
+  );
+  const sections = outline.groups.flatMap((g) => g.sections);
+  assert.deepEqual(
+    sections.map((s) => s.id),
+    ['deployed', 'updates', 'pre', 'rollback', 'signoffs', 'jira'],
+  );
+  const [first, second] = sections[2].blocks;
+  assert.equal(first.parts[0][1], '<pre><code>$ oc get pods</code></pre>');
+  assert.equal(second.parts[0][1], 'Go to step RB-01.', 'a step that is not written has no place to link to');
+  assert.equal(sections[3].blocks[1].parts[0][1], 'See <a href="#step-3-1">step 3.1</a>, not PRE-010');
+  assert.deepEqual(sections[1].blocks[0].rows[0], ['Vault secrets', 'Yes', 'A']);
+  assert.deepEqual(
+    sections[5].blocks[0].rows.map((r) => [r[0].href, r[1]]),
+    [
+      ['https://site.example/browse/ABC-1', 'Release ticket'],
+      ['https://site.example/browse/ABC-2', 'Faster'],
+    ],
+  );
+  assert.equal(dateText('2026-12-29T18:00').replace(/\s/g, ' '), 'Dec 29, 2026, 6:00 PM');
+});
+
+test('the dashboard counts releases and services by month', () => {
+  assert.deepEqual(lastMonths(3, '2026-01-31'), ['2025-11', '2025-12', '2026-01']);
+  const done = (targetId, at, status, changeNumber, env = 'PROD') => ({
+    targetId,
+    name: targetId,
+    at: `${at}T10:00:00Z`,
+    status,
+    changeNumber,
+    env,
+  });
+  const d = dashboardOf(
+    [
+      done('a', '2025-12-30', 'success', 'CHG1'),
+      done('b', '2026-01-02', 'rolled-back', 'CHG1'),
+      done('a', '2026-01-20', 'issues', 'CHG2'),
+      done('a', '2026-01-20', 'success', 'CHG2', 'UAT'),
+      done('a', '2025-01-01', 'success', 'CHG0'),
+    ],
+    ['2025-12', '2026-01'],
+  );
+  assert.deepEqual([d.releases, d.deployments, d.good, d.bad], [2, 3, 2, 1]);
+  assert.deepEqual(d.perMonth, [
+    { good: 0, bad: 1 },
+    { good: 1, bad: 0 },
+  ]);
+  assert.deepEqual(
+    d.services.map((s) => [s.id, s.good, s.bad]),
+    [
+      ['a', 2, 0],
+      ['b', 0, 1],
+    ],
+  );
 });
 
 test('Confluence links', () => {
@@ -10355,6 +11008,400 @@ test('works through a Postgres outage and copies changes when it returns', async
 
 /web/public/icon.svg
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="3" fill="#1b1f26"/><path d="M9 10h3M9 16h3M9 22h3M15 10h8M15 16h8M15 22h5" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>
+
+/web/public/print.js
+// Opens the print window of the browser, where the runbook can be saved as a PDF.
+addEventListener('load', () => print());
+
+/web/src/city.jsx
+// A 3D chart: one row for each service, one column for each month, and a tower for the deployments.
+// It is drawn as SVG with a little geometry, so it needs no graphics card and no extra library.
+import { useRef, useState } from 'react';
+
+const WIDTH = 1100;
+const SIDE = 190; // room for the names on the left and right
+const TOWER = 0.31; // half the width of a tower; the distance between two towers is 1
+// Seen more from the front and above when there are many months, so the names keep apart.
+const startFor = (months) => (months.length > 12 ? { turn: 20, tilt: 40 } : { turn: 35, tilt: 32 });
+const limit = (value, low, high) => Math.min(Math.max(value, low), high);
+const radians = (degrees) => (degrees * Math.PI) / 180;
+
+export const monthName = (month, style = 'short') =>
+  new Date(`${month}-01T00:00Z`).toLocaleDateString('en-US', { month: style, year: 'numeric', timeZone: 'UTC' });
+/** 'Feb', with the year for the first one written and for the first one of a new year. */
+export const monthLabel = (months, i, gap = 1) =>
+  months[i - gap]?.slice(0, 4) === months[i].slice(0, 4) ? monthName(months[i]).split(' ')[0] : monthName(months[i]);
+export const resultText = ({ good, bad }) =>
+  [good && `${good} successful`, bad && `${bad} failed or rolled back`].filter(Boolean).join(', ');
+
+export function City({ months, services }) {
+  const [view, setView] = useState(() => startFor(months));
+  const [turned, setTurned] = useState(false);
+  const [tip, setTip] = useState(null);
+  const drag = useRef(null);
+  const box = useRef();
+
+  // ---- From a place in the scene to a place on the screen
+  const sin = Math.sin(radians(view.turn));
+  const cos = Math.cos(radians(view.turn));
+  const halfX = months.length / 2;
+  const halfZ = services.length / 2;
+  const across = 2 * (halfX * cos + halfZ * Math.abs(sin));
+  const deep = 2 * (halfX * Math.abs(sin) + halfZ * cos);
+  const unit = Math.min((WIDTH - 2 * SIDE) / across, 56);
+  const flat = Math.sin(radians(view.tilt));
+  const up = Math.cos(radians(view.tilt));
+  const most = Math.max(...services.flatMap((s) => s.months.map((m) => m.good + m.bad)), 1);
+  const step = Math.min(64, 190 / most); // the height of one deployment
+  const top = most * step * up + 24;
+  const height = top + deep * unit * flat + 50;
+  const depth = (x, z) => x * sin + z * cos;
+  const place = (x, y, z) => [
+    WIDTH / 2 + (x * cos - z * sin) * unit,
+    top + (depth(x, z) + deep / 2) * unit * flat - y * up,
+  ];
+  const shape = (...points) =>
+    points
+      .map((p) =>
+        place(...p)
+          .map((n) => n.toFixed(1))
+          .join(','),
+      )
+      .join(' ');
+
+  /** The three sides of a block that can be seen. */
+  const block = (x, z, from, to, kind, hasRoof) => {
+    const right = sin >= 0 ? x + TOWER : x - TOWER;
+    const front = z + TOWER;
+    const [x1, x2, z1] = [x - TOWER, x + TOWER, z - TOWER];
+    return (
+      <g key={kind} className={kind}>
+        <polygon
+          className="front"
+          points={shape([x1, from, front], [x2, from, front], [x2, to, front], [x1, to, front])}
+        />
+        <polygon
+          className="end"
+          points={shape([right, from, z1], [right, from, front], [right, to, front], [right, to, z1])}
+        />
+        {hasRoof && (
+          <polygon className="roof" points={shape([x1, to, z1], [x2, to, z1], [x2, to, front], [x1, to, front])} />
+        )}
+      </g>
+    );
+  };
+
+  // The service with the most deployments stands at the back, so it hides nobody.
+  const towers = services
+    .flatMap((service, row) =>
+      service.months.map((m, column) => ({
+        ...m,
+        service,
+        month: months[column],
+        x: column - halfX + 0.5,
+        z: row - halfZ + 0.5,
+      })),
+    )
+    .filter((t) => t.good + t.bad > 0)
+    .sort((a, b) => depth(a.x, a.z) - depth(b.x, b.z));
+
+  // ---- Turning it with the mouse or the arrow keys
+  const turnBy = (turn, tilt) => {
+    setTurned(true);
+    setView((v) => ({ turn: limit(v.turn + turn, -70, 70), tilt: limit(v.tilt + tilt, 12, 70) }));
+  };
+  const onKeyDown = (e) => {
+    const move = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, 4], ArrowDown: [0, -4] }[e.key];
+    if (!move) return;
+    e.preventDefault();
+    turnBy(...move);
+  };
+  const onPointerMove = (e) => {
+    if (!drag.current) return;
+    turnBy((drag.current.x - e.clientX) * 0.3, (e.clientY - drag.current.y) * 0.2);
+    drag.current = { x: e.clientX, y: e.clientY };
+  };
+  const showTip = (t) => (e) => {
+    if (drag.current) return;
+    const area = box.current.getBoundingClientRect();
+    setTip({ ...t, left: limit(e.clientX - area.left, 120, area.width - 120), top: e.clientY - area.top });
+  };
+
+  const side = sin >= 0 ? 1 : -1; // the side of the floor where the names of the services are
+  // When two names would touch, only every second or third one is written.
+  const [stepX, stepY] = [cos * unit, Math.abs(sin) * unit * flat];
+  const monthGap = Math.ceil(Math.min(56 / stepX, 13 / Math.max(stepY, 0.1)));
+  const serviceGap = Math.ceil(13 / (cos * unit * flat));
+  return (
+    <div className="city" ref={box}>
+      <svg
+        viewBox={`0 0 ${WIDTH} ${height.toFixed(0)}`}
+        role="img"
+        aria-label="PROD deployments by service and month. Choose Table to read the numbers."
+        tabIndex={0}
+        onKeyDown={onKeyDown}
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          drag.current = { x: e.clientX, y: e.clientY };
+          setTip(null);
+        }}
+        onPointerMove={onPointerMove}
+        onPointerUp={() => (drag.current = null)}
+        onPointerCancel={() => (drag.current = null)}
+      >
+        <polygon
+          className="floor"
+          points={shape([-halfX, 0, -halfZ], [halfX, 0, -halfZ], [halfX, 0, halfZ], [-halfX, 0, halfZ])}
+        />
+        {months.map((m, i) => (
+          <polyline key={m} className="gridline" points={shape([i - halfX, 0, -halfZ], [i - halfX, 0, halfZ])} />
+        ))}
+        {services.map((s, i) => (
+          <polyline key={s.id} className="gridline" points={shape([-halfX, 0, i - halfZ], [halfX, 0, i - halfZ])} />
+        ))}
+        {months.map((m, i) => {
+          if (i % monthGap) return null;
+          const [x, y] = place(i - halfX + 0.5, 0, halfZ + 0.3);
+          return (
+            <text key={m} x={x} y={y + 12} textAnchor={side > 0 ? 'end' : 'start'}>
+              {monthLabel(months, i, monthGap)}
+            </text>
+          );
+        })}
+        {services.map((s, i) => {
+          if (i % serviceGap) return null;
+          const [x, y] = place(side * (halfX + 0.3), 0, i - halfZ + 0.5);
+          return (
+            <text key={s.id} x={x} y={y + 6} textAnchor={side > 0 ? 'start' : 'end'}>
+              {s.name}
+            </text>
+          );
+        })}
+        {towers.map((t) => (
+          <g
+            key={t.service.id + t.month}
+            className="tower"
+            onPointerEnter={showTip(t)}
+            onPointerMove={showTip(t)}
+            onPointerLeave={() => setTip(null)}
+          >
+            {t.good > 0 && block(t.x, t.z, 0, t.good * step, 'good', !t.bad)}
+            {t.bad > 0 && block(t.x, t.z, t.good * step, (t.good + t.bad) * step, 'bad', true)}
+          </g>
+        ))}
+      </svg>
+      {tip && (
+        <div className="tip" style={{ left: tip.left, top: tip.top }}>
+          <b>{resultText(tip)}</b>
+          <span>{tip.service.name}</span>
+          <span>{monthName(tip.month, 'long')}</span>
+        </div>
+      )}
+      <div className="row city-foot">
+        <span className="muted small">Drag to turn it, or use the arrow keys.</span>
+        {turned && (
+          <button className="plain small" onClick={() => (setView(startFor(months)), setTurned(false))}>
+            Turn back
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/web/src/dashboard.jsx
+// How the releases went over time. The numbers come from the deployments recorded in the runbooks
+// and in the Deployment history, so this page fills itself.
+import { useState } from 'react';
+import { City, monthLabel, monthName, resultText } from './city.jsx';
+import { Empty, Link, Loaded, Page, Section, Table, fmtDate, useLoad } from './lib.jsx';
+
+const PERIODS = [
+  [6, 'Last 6 months'],
+  [12, 'Last 12 months'],
+  [24, 'Last 2 years'],
+];
+const sum = (x) => x.good + x.bad;
+
+export function Dashboard() {
+  const [months, setMonths] = useState(12);
+  const state = useLoad(`/dashboard?months=${months}`, 60000);
+  return (
+    <Page
+      title="Dashboard"
+      about="PROD deployments over time. It grows by itself when results are recorded in a runbook."
+      actions={
+        <select aria-label="Period" value={months} onChange={(e) => setMonths(Number(e.target.value))}>
+          {PERIODS.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      }
+    >
+      <Loaded state={state}>{(data) => <Charts data={data} />}</Loaded>
+    </Page>
+  );
+}
+
+function Charts({ data }) {
+  const figures = [
+    ['Releases in PROD', data.releases],
+    ['Deployments in PROD', data.deployments],
+    ['Went well', data.deployments ? `${Math.round((data.good / data.deployments) * 100)}%` : 'No data'],
+    ['Failed or rolled back', data.bad],
+    ['Open runbooks', data.open],
+  ];
+  return (
+    <>
+      <dl className="figures">
+        {figures.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {data.deployments ? (
+        <>
+          <ByServiceAndMonth data={data} />
+          <div className="side-by-side">
+            <Section title="Releases in each month">
+              <Columns data={data} />
+            </Section>
+            <Section title="Most deployed">
+              <Bars services={data.services.slice(0, 10)} />
+            </Section>
+          </div>
+        </>
+      ) : (
+        <Section>
+          <Empty title="Nothing to show for this period yet">
+            Record a PROD result in a runbook, or add earlier deployments under{' '}
+            <Link to="/history">Deployment history</Link>. This page then fills itself.
+          </Empty>
+        </Section>
+      )}
+      {data.next.length > 0 && <Next list={data.next} />}
+    </>
+  );
+}
+
+const Legend = () => (
+  <ul className="legend">
+    <li className="good">Successful</li>
+    <li className="bad">Failed or rolled back</li>
+  </ul>
+);
+
+function ByServiceAndMonth({ data }) {
+  const [asTable, setAsTable] = useState(false);
+  return (
+    <Section
+      title="Every service, month by month"
+      about="The higher the tower, the more PROD deployments."
+      actions={
+        <div className="tabs">
+          <button aria-pressed={!asTable} onClick={() => setAsTable(false)}>
+            3D
+          </button>
+          <button aria-pressed={asTable} onClick={() => setAsTable(true)}>
+            Table
+          </button>
+        </div>
+      }
+      flush={asTable}
+    >
+      {asTable ? (
+        <Table columns={['Service', ...data.months.map((m, i) => monthLabel(data.months, i)), 'Total']}>
+          {data.services.map((s) => (
+            <tr key={s.id}>
+              <th scope="row">{s.name}</th>
+              {s.months.map((m, i) => (
+                <td key={data.months[i]} className="num">
+                  {sum(m) || ''}
+                  {m.bad > 0 && <div className="small muted">{m.bad} failed</div>}
+                </td>
+              ))}
+              <td className="num strong">{sum(s)}</td>
+            </tr>
+          ))}
+        </Table>
+      ) : (
+        <>
+          <Legend />
+          <City key={data.months.length} months={data.months} services={data.services} />
+        </>
+      )}
+    </Section>
+  );
+}
+
+/** One bar in two parts. size is a share of the longest bar. */
+const Bar = ({ value, most, direction }) => (
+  <span className="bar">
+    {['good', 'bad'].map(
+      (kind) =>
+        value[kind] > 0 && <i key={kind} className={kind} style={{ [direction]: `${(value[kind] / most) * 100}%` }} />,
+    )}
+  </span>
+);
+
+function Columns({ data }) {
+  const most = Math.max(...data.perMonth.map(sum), 1);
+  return (
+    <>
+      <Legend />
+      <ol className="columns">
+        {data.perMonth.map((m, i) => (
+          <li key={data.months[i]} title={`${monthName(data.months[i], 'long')}: ${resultText(m) || 'no release'}`}>
+            <span className="num">{sum(m) || ''}</span>
+            <Bar value={m} most={most} direction="height" />
+            <small>{monthName(data.months[i]).split(' ')[0]}</small>
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
+function Bars({ services }) {
+  const most = Math.max(...services.map(sum), 1);
+  return (
+    <>
+      <Legend />
+      <ol className="bars">
+        {services.map((s) => (
+          <li key={s.id} title={`${s.name}: ${resultText(s)}`}>
+            <span>{s.name}</span>
+            <Bar value={s} most={most} direction="width" />
+            <span className="num">{sum(s)}</span>
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
+const Next = ({ list }) => (
+  <Section title="Next releases" flush>
+    <Table columns={['PROD date', 'Release', 'What', 'Main deployer']}>
+      {list.map((r) => (
+        <tr key={r.id}>
+          <td className="nowrap">{fmtDate(r.prod)}</td>
+          <td>
+            <Link className="strong" to={`/runbooks/${r.id}`}>
+              {r.title}
+            </Link>
+          </td>
+          <td>{r.targets.join(', ')}</td>
+          <td>{r.deployer}</td>
+        </tr>
+      ))}
+    </Table>
+  </Section>
+);
 
 /web/src/documents.jsx
 // The procedures. People bring Word files; one row for each kind of procedure shows which file is used.
@@ -11172,6 +12219,7 @@ import { Releases } from './releases.jsx';
 import { EditRelease, NewRelease } from './release-form.jsx';
 import { Runbook } from './runbook.jsx';
 import { DocumentPage, Documents } from './documents.jsx';
+import { Dashboard } from './dashboard.jsx';
 import { History } from './history.jsx';
 import { Settings } from './settings.jsx';
 import { Usage } from './usage.jsx';
@@ -11183,6 +12231,7 @@ const SCREENS = [
   [/^\/runbooks\/([\w-]+)\/edit$/, (id) => <EditRelease key={id} id={id} />],
   [/^\/documents$/, () => <Documents />],
   [/^\/documents\/([\w-]+)$/, (id) => <DocumentPage key={id} id={id} />],
+  [/^\/dashboard$/, () => <Dashboard />],
   [/^\/history$/, () => <History />],
   [/^\/settings$/, () => <Settings />],
   [/^\/usage$/, () => <Usage />],
@@ -11201,6 +12250,7 @@ function Screen({ path }) {
 
 const MENU = [
   ['/', 'Releases', /^\/($|new|runbooks)/],
+  ['/dashboard', 'Dashboard', /^\/dashboard/],
   ['/documents', 'Procedures', /^\/documents/],
   ['/history', 'Deployment history', /^\/history/],
   ['/settings', 'Settings', /^\/settings/],
@@ -11702,9 +12752,9 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
           <Field label="Release ticket">{text('jiraKey')}</Field>
           <Field label="Change number">{text('changeNumber', { placeholder: 'CHG0012345' })}</Field>
           <Field label="Release branch">{text('branch')}</Field>
-          <Field label="Deployer">{text('deployer')}</Field>
+          <Field label="Main deployer">{text('deployer')}</Field>
+          <Field label="Secondary deployer">{text('secondDeployer')}</Field>
           <Field label="Backout owner">{text('backoutOwner')}</Field>
-          <Field label="Communication channel">{text('commsChannel')}</Field>
           <Field label="UAT date">{date('uat')}</Field>
           <Field label="PROD date">{date('prod')}</Field>
           <Field label="Change window start">{text('windowStart', { type: 'datetime-local' })}</Field>
@@ -12267,9 +13317,9 @@ function Details({ rb, act, editable }) {
       {r.overview && <p className="prewrap">{r.overview}</p>}
       <div className="fields">
         {edit('changeNumber', 'Change number', { placeholder: 'CHG0012345' })}
-        {edit('deployer', 'Deployer')}
+        {edit('deployer', 'Main deployer')}
+        {edit('secondDeployer', 'Secondary deployer')}
         {edit('backoutOwner', 'Backout owner')}
-        {edit('commsChannel', 'Communication channel')}
         {edit('prod', 'PROD date', { type: 'date' })}
         {edit('windowStart', 'Window start', { type: 'datetime-local' })}
         {edit('windowEnd', 'Window end', { type: 'datetime-local' })}
@@ -12590,7 +13640,7 @@ import { Html, Note, Section, State, StepIcon, Table, fmtTime, useApp } from './
 export const FINISHED = ['done', 'skipped', 'na'];
 const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
 
-export function Phase({ phase, rb, act, editable, print }) {
+export function Phase({ phase, rb, act, editable }) {
   const [showAll, setShowAll] = useState(false);
   const target = rb.release.targets.find((t) => t.id === phase.targetId);
   const next = phase.steps.find((s) => !FINISHED.includes(s.status));
@@ -12608,11 +13658,9 @@ export function Phase({ phase, rb, act, editable, print }) {
           <h2>{phase.title}</h2>
           {about && <p className="muted">{about}</p>}
         </div>
-        {!print && (
-          <button className="plain noprint" onClick={() => setShowAll(!showAll)}>
-            {showAll ? 'Show only the next step' : 'Show all steps in full'}
-          </button>
-        )}
+        <button className="plain noprint" onClick={() => setShowAll(!showAll)}>
+          {showAll ? 'Show only the next step' : 'Show all steps in full'}
+        </button>
       </header>
       {phase.manual && (
         <Note kind="warn">This service is deployed by hand. Check that these steps fit it before you start.</Note>
@@ -12630,7 +13678,7 @@ export function Phase({ phase, rb, act, editable, print }) {
         </Section>
       )}
       {phase.notes.length > 0 && (
-        <details className="section fold" open={print}>
+        <details className="section fold">
           <summary>Rules and notes from the procedure</summary>
           <div className="body">
             {phase.notes.map((n, i) => (
@@ -12649,7 +13697,6 @@ export function Phase({ phase, rb, act, editable, print }) {
             step={s}
             act={act}
             editable={editable}
-            print={print}
             isNext={s === next && phase.when !== 'if-needed'}
             openAtFirst={showAll || s === next}
             suffix={phase.id === 'close' ? rb.release.targets.find((t) => t.id === s.targetId)?.name : ''}
@@ -12749,13 +13796,13 @@ function StepText({ step: s }) {
   );
 }
 
-function Step({ step: s, act, editable, print, isNext, openAtFirst, suffix }) {
+function Step({ step: s, act, editable, isNext, openAtFirst, suffix }) {
   const { status, say } = useApp();
   const [toggled, setToggled] = useState(null); // null: follow openAtFirst
   const [draft, setDraft] = useState(null); // a comment that is not saved yet
   const file = useRef();
   const finished = FINISHED.includes(s.status);
-  const open = print || (toggled ?? openAtFirst);
+  const open = toggled ?? openAtFirst;
   const url = `/steps/${encodeURIComponent(s.key)}`;
   const comment = draft ?? s.comment;
 
@@ -12808,8 +13855,8 @@ function Step({ step: s, act, editable, print, isNext, openAtFirst, suffix }) {
               ))}
             </div>
           )}
-          {s.comment && (!editable || print) && <p>Comment: {s.comment}</p>}
-          {editable && !print && (
+          {s.comment && !editable && <p>Comment: {s.comment}</p>}
+          {editable && (
             <div className="result noprint">
               <input
                 aria-label={`Comment for ${s.id}`}
@@ -12849,7 +13896,6 @@ function Step({ step: s, act, editable, print, isNext, openAtFirst, suffix }) {
 
 /web/src/runbook.jsx
 // One runbook: the header with the facts, the list of phases, and the chosen part.
-import { useEffect, useState } from 'react';
 import {
   Link,
   Loaded,
@@ -12880,15 +13926,6 @@ export function Runbook({ id }) {
   const { run, canEdit } = useApp();
   const state = useLoad(`/runbooks/${id}`, 10000);
   const part = useUrl().searchParams.get('part') || 'overview';
-  const [printing, setPrinting] = useState(false);
-  useEffect(() => {
-    if (!printing) return undefined;
-    const timer = setTimeout(() => {
-      print();
-      setPrinting(false);
-    }, 400); // give the pictures a moment to appear
-    return () => clearTimeout(timer);
-  }, [printing]);
 
   /** Sends a change and shows the new state at once. */
   const act = async (method, url, body, done) => {
@@ -12926,7 +13963,7 @@ export function Runbook({ id }) {
 
         return (
           <>
-            <RunbookHeader {...shared} onPrint={() => setPrinting(true)} />
+            <RunbookHeader {...shared} />
             {shared.editable && rb.newerDocs.length > 0 && (
               <Note kind="warn" title="Newer procedures are available">
                 {rb.newerDocs.join(', ')} changed after this runbook was built. Finished steps stay finished.{' '}
@@ -12937,21 +13974,10 @@ export function Runbook({ id }) {
                 </button>
               </Note>
             )}
-            {printing ? (
-              <div className="stack">
-                <Overview {...shared} open={open} />
-                {rb.phases.map((p) => (
-                  <Phase key={p.id} phase={p} {...shared} print />
-                ))}
-                <Signoff {...shared} />
-                <Activity rb={rb} />
-              </div>
-            ) : (
-              <div className="runbook">
-                <Phases rb={rb} part={phase ? phase.id : part} open={open} />
-                <div>{chosen()}</div>
-              </div>
-            )}
+            <div className="runbook">
+              <Phases rb={rb} part={phase ? phase.id : part} open={open} />
+              <div>{chosen()}</div>
+            </div>
           </>
         );
       }}
@@ -12966,7 +13992,7 @@ const Fact = ({ label, children }) => (
   </div>
 );
 
-function RunbookHeader({ rb, act, closed, editable, onPrint }) {
+function RunbookHeader({ rb, act, closed, editable }) {
   const { status } = useApp();
   const r = rb.release;
   const { done, total } = rb.progress;
@@ -12986,7 +14012,12 @@ function RunbookHeader({ rb, act, closed, editable, onPrint }) {
           <a className="btn" href={`/api/runbooks/${rb.id}/export.docx`}>
             Download Word
           </a>
-          <button onClick={onPrint}>Print or PDF</button>
+          <a className="btn" href={`/api/runbooks/${rb.id}/export.html?print`} target="_blank" rel="noreferrer">
+            Save as PDF
+          </a>
+          <a className="btn" href={`/api/runbooks/${rb.id}/export.html`}>
+            Download HTML
+          </a>
         </div>
       </div>
       <dl className="facts">
@@ -13013,7 +14044,8 @@ function RunbookHeader({ rb, act, closed, editable, onPrint }) {
         <Fact label="Change window">
           {r.windowStart ? `${fmtTime(r.windowStart)} to ${fmtTime(r.windowEnd)}` : fmtDate(r.dates.prod)}
         </Fact>
-        <Fact label="Deployer">{r.deployer}</Fact>
+        <Fact label="Main deployer">{r.deployer}</Fact>
+        <Fact label="Secondary deployer">{r.secondDeployer}</Fact>
         <Fact label="Backout owner">{r.backoutOwner}</Fact>
         <Fact label="Steps finished">
           <progress value={done} max={total || 1} aria-hidden="true" />{' '}
@@ -13460,9 +14492,6 @@ function Defaults() {
                 <Field label="Process owner">
                   <input name="processOwner" defaultValue={s.processOwner} />
                 </Field>
-                <Field label="Communication channel">
-                  <input name="commsChannel" defaultValue={s.commsChannel} />
-                </Field>
                 <Field label="Deployment order">
                   <select name="deployOrder" defaultValue={s.deployOrder}>
                     <option value="services-first">Services, then RHDH</option>
@@ -13685,6 +14714,9 @@ export function SignIn({ me, onSignedIn }) {
   --warn-band: light-dark(#fff6e6, #43392b);
   --bad: light-dark(#b3201a, #ffa39b);
   --bad-band: light-dark(#fdeeed, #4a2f3a);
+
+  --chart-good: light-dark(#2a78d6, #3987e5);
+  --chart-bad: light-dark(#d03b3b, #e66767);
 
   --small: 0.8438rem;
   --normal: 0.9375rem;
@@ -14975,6 +16007,156 @@ td.decide input:not([type='checkbox']):not([type='file']) {
 td.decide select {
   width: 38%;
   margin-left: 2%;
+}
+
+/* The Dashboard. A part of a chart gets its color from the class good or bad. */
+.side-by-side {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.city,
+.legend,
+.columns,
+.bars {
+  & .good {
+    --part: var(--chart-good);
+  }
+  & .bad {
+    --part: var(--chart-bad);
+  }
+}
+.legend {
+  display: flex;
+  gap: 20px;
+  list-style: none;
+  padding: 0;
+  font-size: var(--small);
+}
+.legend li::before {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 8px;
+  border-radius: 3px;
+  background: var(--part);
+  vertical-align: -1px;
+}
+.city {
+  position: relative;
+}
+.city svg {
+  display: block;
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.city svg:active {
+  cursor: grabbing;
+}
+.city text {
+  fill: var(--quiet);
+  font-size: 12.5px;
+}
+.city .floor {
+  fill: var(--band);
+  stroke: var(--line);
+}
+.city .gridline {
+  fill: none;
+  stroke: var(--line);
+}
+.city .tower polygon {
+  stroke: var(--paper);
+  stroke-width: 0.75;
+  stroke-linejoin: round;
+}
+.city .roof {
+  fill: color-mix(in oklab, var(--part) 72%, white);
+}
+.city .front {
+  fill: var(--part);
+}
+.city .end {
+  fill: color-mix(in oklab, var(--part) 74%, black);
+}
+.city .tower:hover polygon {
+  stroke: var(--ink);
+}
+.city-foot {
+  justify-content: center;
+  min-height: 38px;
+}
+.tip {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  padding: 8px 12px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--round-small);
+  box-shadow: var(--shadow);
+  font-size: var(--small);
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 14px));
+}
+.bar {
+  display: flex;
+  gap: 2px;
+}
+.bar i {
+  background: var(--part);
+}
+.columns,
+.bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.columns {
+  display: flex;
+  gap: 8px;
+  height: 260px;
+}
+.columns li {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+.columns .bar {
+  flex: 1;
+  flex-direction: column-reverse;
+  width: min(100%, 28px);
+  border-bottom: 1px solid var(--line-strong);
+}
+.columns .bar i:last-child {
+  border-radius: 4px 4px 0 0;
+}
+.columns small {
+  color: var(--quiet);
+}
+.bars {
+  display: grid;
+  gap: 10px;
+}
+.bars li {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 12px;
+}
+.bars .bar {
+  height: 16px;
+}
+.bars .bar i:last-child {
+  border-radius: 0 4px 4px 0;
 }
 
 /* ---------- 6. Small screens and print */

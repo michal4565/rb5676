@@ -11,6 +11,7 @@ import { Releases } from './releases.jsx';
 import { EditRelease, NewRelease } from './release-form.jsx';
 import { Runbook } from './runbook.jsx';
 import { DocumentPage, Documents } from './documents.jsx';
+import { Dashboard } from './dashboard.jsx';
 import { History } from './history.jsx';
 import { Settings } from './settings.jsx';
 import { Usage } from './usage.jsx';
@@ -22,6 +23,7 @@ const SCREENS = [
   [/^\/runbooks\/([\w-]+)\/edit$/, (id) => <EditRelease key={id} id={id} />],
   [/^\/documents$/, () => <Documents />],
   [/^\/documents\/([\w-]+)$/, (id) => <DocumentPage key={id} id={id} />],
+  [/^\/dashboard$/, () => <Dashboard />],
   [/^\/history$/, () => <History />],
   [/^\/settings$/, () => <Settings />],
   [/^\/usage$/, () => <Usage />],
@@ -40,6 +42,7 @@ function Screen({ path }) {
 
 const MENU = [
   ['/', 'Releases', /^\/($|new|runbooks)/],
+  ['/dashboard', 'Dashboard', /^\/dashboard/],
   ['/documents', 'Procedures', /^\/documents/],
   ['/history', 'Deployment history', /^\/history/],
   ['/settings', 'Settings', /^\/settings/],

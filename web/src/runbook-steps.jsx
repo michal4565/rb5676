@@ -6,7 +6,7 @@ import { Html, Note, Section, State, StepIcon, Table, fmtTime, useApp } from './
 export const FINISHED = ['done', 'skipped', 'na'];
 const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
 
-export function Phase({ phase, rb, act, editable, print }) {
+export function Phase({ phase, rb, act, editable }) {
   const [showAll, setShowAll] = useState(false);
   const target = rb.release.targets.find((t) => t.id === phase.targetId);
   const next = phase.steps.find((s) => !FINISHED.includes(s.status));
@@ -24,11 +24,9 @@ export function Phase({ phase, rb, act, editable, print }) {
           <h2>{phase.title}</h2>
           {about && <p className="muted">{about}</p>}
         </div>
-        {!print && (
-          <button className="plain noprint" onClick={() => setShowAll(!showAll)}>
-            {showAll ? 'Show only the next step' : 'Show all steps in full'}
-          </button>
-        )}
+        <button className="plain noprint" onClick={() => setShowAll(!showAll)}>
+          {showAll ? 'Show only the next step' : 'Show all steps in full'}
+        </button>
       </header>
       {phase.manual && (
         <Note kind="warn">This service is deployed by hand. Check that these steps fit it before you start.</Note>
@@ -46,7 +44,7 @@ export function Phase({ phase, rb, act, editable, print }) {
         </Section>
       )}
       {phase.notes.length > 0 && (
-        <details className="section fold" open={print}>
+        <details className="section fold">
           <summary>Rules and notes from the procedure</summary>
           <div className="body">
             {phase.notes.map((n, i) => (
@@ -65,7 +63,6 @@ export function Phase({ phase, rb, act, editable, print }) {
             step={s}
             act={act}
             editable={editable}
-            print={print}
             isNext={s === next && phase.when !== 'if-needed'}
             openAtFirst={showAll || s === next}
             suffix={phase.id === 'close' ? rb.release.targets.find((t) => t.id === s.targetId)?.name : ''}
@@ -165,13 +162,13 @@ function StepText({ step: s }) {
   );
 }
 
-function Step({ step: s, act, editable, print, isNext, openAtFirst, suffix }) {
+function Step({ step: s, act, editable, isNext, openAtFirst, suffix }) {
   const { status, say } = useApp();
   const [toggled, setToggled] = useState(null); // null: follow openAtFirst
   const [draft, setDraft] = useState(null); // a comment that is not saved yet
   const file = useRef();
   const finished = FINISHED.includes(s.status);
-  const open = print || (toggled ?? openAtFirst);
+  const open = toggled ?? openAtFirst;
   const url = `/steps/${encodeURIComponent(s.key)}`;
   const comment = draft ?? s.comment;
 
@@ -224,8 +221,8 @@ function Step({ step: s, act, editable, print, isNext, openAtFirst, suffix }) {
               ))}
             </div>
           )}
-          {s.comment && (!editable || print) && <p>Comment: {s.comment}</p>}
-          {editable && !print && (
+          {s.comment && !editable && <p>Comment: {s.comment}</p>}
+          {editable && (
             <div className="result noprint">
               <input
                 aria-label={`Comment for ${s.id}`}

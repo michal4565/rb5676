@@ -7,8 +7,36 @@ import path from 'node:path';
 import { loadConfig } from '../server/config.js';
 import { Store } from '../server/store/index.js';
 import { createApp } from '../server/app.js';
+import { DEFAULT_CATALOG } from '../server/catalog.js';
 import { seed } from '../server/seed.js';
 import { issues, rfp, pageStorage, numberedDoc } from './fixtures.js';
+
+/** About a year of made-up PROD deployments, so the Dashboard has something to show. */
+async function addPastReleases(store) {
+  const services = DEFAULT_CATALOG.map((c) => c.id);
+  let seed = 7;
+  const random = (n) => (seed = (seed * 16807) % 2147483647) % n; // the same numbers every time
+  for (let release = 0; release < 30; release++) {
+    const at = new Date(Date.now() - (360 - release * 12) * 86400000).toISOString();
+    const chosen = new Set(Array.from({ length: 1 + random(6) }, () => services[Math.min(random(19), random(19))]));
+    for (const targetId of chosen) {
+      const id = `demo-${release}-${targetId}`;
+      const status = random(12) === 0 ? 'rolled-back' : 'success';
+      const changeNumber = `CHG00${10000 + release}`;
+      await store.put('history', id, {
+        id,
+        targetId,
+        env: 'PROD',
+        build: String(100 + release),
+        status,
+        changeNumber,
+        note: '',
+        by: 'Demo',
+        at,
+      });
+    }
+  }
+}
 
 const fake = http
   .createServer((req, res) => {
@@ -46,6 +74,7 @@ const fake = http
     });
     const store = await new Store(config).open();
     await seed(store, config);
+    await addPastReleases(store);
     const port = Number(process.env.PORT || 4610);
     (await createApp({ store, config })).listen(port, '127.0.0.1', () =>
       console.log(

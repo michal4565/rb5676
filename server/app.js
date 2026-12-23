@@ -10,6 +10,7 @@ import { addDocumentRoutes } from './routes/documents.js';
 import { addImportRoutes } from './routes/import.js';
 import { addRunbookRoutes } from './routes/runbooks.js';
 import { addHistoryRoutes } from './routes/history.js';
+import { addDashboardRoutes } from './routes/dashboard.js';
 import { addRecentRoutes } from './routes/recent.js';
 import { Activity, addUsageRoutes } from './activity.js';
 
@@ -57,6 +58,7 @@ export async function createApp({ store, config }) {
   addImportRoutes(api, shared);
   addRunbookRoutes(api, shared);
   addHistoryRoutes(api, shared);
+  addDashboardRoutes(api, shared);
   addRecentRoutes(api, shared);
   addUsageRoutes(api, shared);
   api.use((req, res) => res.status(404).json({ error: 'Not found' }));

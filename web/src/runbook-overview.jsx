@@ -130,9 +130,9 @@ function Details({ rb, act, editable }) {
       {r.overview && <p className="prewrap">{r.overview}</p>}
       <div className="fields">
         {edit('changeNumber', 'Change number', { placeholder: 'CHG0012345' })}
-        {edit('deployer', 'Deployer')}
+        {edit('deployer', 'Main deployer')}
+        {edit('secondDeployer', 'Secondary deployer')}
         {edit('backoutOwner', 'Backout owner')}
-        {edit('commsChannel', 'Communication channel')}
         {edit('prod', 'PROD date', { type: 'date' })}
         {edit('windowStart', 'Window start', { type: 'datetime-local' })}
         {edit('windowEnd', 'Window end', { type: 'datetime-local' })}

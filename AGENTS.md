@@ -36,7 +36,7 @@ A saved runbook holds a copy of its steps, so a later change to a document does 
 | `server/routes/` | The addresses the browser calls, one file for each subject |
 | `server/documents/` | Word file to steps |
 | `server/sources/` | Reading Jira and Confluence |
-| `server/runbook/` | Making, checking, showing and exporting a runbook |
+| `server/runbook/` | Making, checking, showing and exporting a runbook. `outline.js` decides the content and order of the finished file; `export-word.js` and `export-html.js` only draw it |
 | `server/store/` | Saving: memory, local files, Postgres |
 | `server/catalog.js` | The first list of services, and the default settings |
 | `server/activity.js` | The record of who used the app and what they did, for the Usage page |

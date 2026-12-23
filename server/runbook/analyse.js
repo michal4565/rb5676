@@ -364,10 +364,10 @@ export function buildDraft({ jira, conf, catalog, settings }) {
     downtime: rfp.downtime,
     clusters: rfp.clusters,
     validation: rfp.validation,
-    deployer: fact(/deploy(ment)? owner|deployer/i),
+    deployer: fact(/^(?!.*(second|backup)).*(deploy(ment)? owner|deployer)/i),
+    secondDeployer: fact(/(second|backup).*deploy/i),
     backoutOwner: settings.backoutOwner,
     processOwner: settings.processOwner,
-    commsChannel: settings.commsChannel,
     windowStart: '',
     windowEnd: '',
     database: {

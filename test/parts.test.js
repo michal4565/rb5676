@@ -10,6 +10,8 @@ import { redact } from '../server/redact.js';
 import { pageFromText, pageRef, readPage, normDates, sliceByText } from '../server/sources/confluence.js';
 import { emailFromName } from '../server/sources/jira-email.js';
 import { normaliseIssue } from '../server/sources/jira.js';
+import { dashboardOf, lastMonths } from '../server/routes/dashboard.js';
+import { dateText, outlineOf } from '../server/runbook/outline.js';
 import { buildDraft, extractPlugins, readFlags } from '../server/runbook/analyse.js';
 import { DEFAULT_CATALOG as catalog, DEFAULT_SETTINGS as settings, matchName } from '../server/catalog.js';
 import { stepDoc, numberedDoc, pageStorage, issues, rfp, SHA } from './fixtures.js';
@@ -173,6 +175,89 @@ test('the Jira e-mail is made from the name', () => {
 test('a Jira Cloud address needs an e-mail', () => {
   assert.equal(loadConfig({ JIRA_BASE: 'https://site.atlassian.net' }).jira.auth, 'basic');
   assert.equal(loadConfig({ JIRA_BASE: 'https://jira.example' }).jira.auth, 'bearer');
+});
+
+test('the finished runbook has numbered sections, and steps link to each other', () => {
+  const step = (id, action, rest) => ({ id, key: id, title: id, action, status: 'todo', proof: [], ...rest });
+  const phase = (id, when, steps) => ({ id, when, title: id, steps, references: [] });
+  const outline = outlineOf(
+    {
+      number: 'RB-1',
+      release: {
+        title: 'R',
+        type: 'hotfix',
+        jiraKey: 'ABC-1',
+        dates: {},
+        windowStart: '2026-12-29T18:00',
+        targets: [{ id: 'a', name: 'A', kind: 'service', jiras: ['ABC-1', 'ABC-2'], flags: { secret: true } }],
+        items: [{ feature: 'Faster', jira: ['ABC-2'], assignee: 'Sam' }],
+      },
+      phases: [
+        phase('pre', 'before', [step('PRE-01', '<p>$ oc get pods</p>'), step('PRE-02', 'Go to step RB-01.')]),
+        phase('rollback', 'if-needed', [
+          step('RB-01', '', { missing: true }),
+          step('RB-02', 'See PRE-01, not PRE-010'),
+        ]),
+      ],
+      matrix: {},
+      last: {},
+      signoffs: [],
+      updates: [],
+    },
+    { jiraBase: 'https://site.example' },
+  );
+  const sections = outline.groups.flatMap((g) => g.sections);
+  assert.deepEqual(
+    sections.map((s) => s.id),
+    ['deployed', 'updates', 'pre', 'rollback', 'signoffs', 'jira'],
+  );
+  const [first, second] = sections[2].blocks;
+  assert.equal(first.parts[0][1], '<pre><code>$ oc get pods</code></pre>');
+  assert.equal(second.parts[0][1], 'Go to step RB-01.', 'a step that is not written has no place to link to');
+  assert.equal(sections[3].blocks[1].parts[0][1], 'See <a href="#step-3-1">step 3.1</a>, not PRE-010');
+  assert.deepEqual(sections[1].blocks[0].rows[0], ['Vault secrets', 'Yes', 'A']);
+  assert.deepEqual(
+    sections[5].blocks[0].rows.map((r) => [r[0].href, r[1]]),
+    [
+      ['https://site.example/browse/ABC-1', 'Release ticket'],
+      ['https://site.example/browse/ABC-2', 'Faster'],
+    ],
+  );
+  assert.equal(dateText('2026-12-29T18:00').replace(/\s/g, ' '), 'Dec 29, 2026, 6:00 PM');
+});
+
+test('the dashboard counts releases and services by month', () => {
+  assert.deepEqual(lastMonths(3, '2026-01-31'), ['2025-11', '2025-12', '2026-01']);
+  const done = (targetId, at, status, changeNumber, env = 'PROD') => ({
+    targetId,
+    name: targetId,
+    at: `${at}T10:00:00Z`,
+    status,
+    changeNumber,
+    env,
+  });
+  const d = dashboardOf(
+    [
+      done('a', '2025-12-30', 'success', 'CHG1'),
+      done('b', '2026-01-02', 'rolled-back', 'CHG1'),
+      done('a', '2026-01-20', 'issues', 'CHG2'),
+      done('a', '2026-01-20', 'success', 'CHG2', 'UAT'),
+      done('a', '2025-01-01', 'success', 'CHG0'),
+    ],
+    ['2025-12', '2026-01'],
+  );
+  assert.deepEqual([d.releases, d.deployments, d.good, d.bad], [2, 3, 2, 1]);
+  assert.deepEqual(d.perMonth, [
+    { good: 0, bad: 1 },
+    { good: 1, bad: 0 },
+  ]);
+  assert.deepEqual(
+    d.services.map((s) => [s.id, s.good, s.bad]),
+    [
+      ['a', 2, 0],
+      ['b', 0, 1],
+    ],
+  );
 });
 
 test('Confluence links', () => {

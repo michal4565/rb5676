@@ -334,9 +334,9 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
           <Field label="Release ticket">{text('jiraKey')}</Field>
           <Field label="Change number">{text('changeNumber', { placeholder: 'CHG0012345' })}</Field>
           <Field label="Release branch">{text('branch')}</Field>
-          <Field label="Deployer">{text('deployer')}</Field>
+          <Field label="Main deployer">{text('deployer')}</Field>
+          <Field label="Secondary deployer">{text('secondDeployer')}</Field>
           <Field label="Backout owner">{text('backoutOwner')}</Field>
-          <Field label="Communication channel">{text('commsChannel')}</Field>
           <Field label="UAT date">{date('uat')}</Field>
           <Field label="PROD date">{date('prod')}</Field>
           <Field label="Change window start">{text('windowStart', { type: 'datetime-local' })}</Field>

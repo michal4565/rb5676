@@ -1,69 +1,56 @@
-// Writes a runbook as a Word document, with the screenshots.
+// Writes a runbook as a Word document: the same content and order as the HTML file, with working links.
 import {
-  ImageRun,
-  Document,
-  Packer,
-  Paragraph,
-  TextRun,
-  Table,
-  TableRow,
-  TableCell,
-  WidthType,
-  HeadingLevel,
-  Footer,
-  PageNumber,
+  Bookmark,
   BorderStyle,
+  Document,
+  ExternalHyperlink,
+  Footer,
+  HeadingLevel,
+  ImageRun,
+  InternalHyperlink,
+  Packer,
+  PageNumber,
+  Paragraph,
   ShadingType,
+  Table,
+  TableCell,
   TableLayoutType,
+  TableRow,
+  TextRun,
+  WidthType,
 } from 'docx';
-import { textOf } from '../html.js';
+import { dom, unesc } from '../html.js';
 
-const LINE = { style: BorderStyle.SINGLE, size: 4, color: 'C9CFD6' };
-const STATUS = {
-  todo: 'Not started',
-  doing: 'In progress',
-  done: 'Done',
-  failed: 'Failed',
-  skipped: 'Skipped',
-  na: 'Not needed',
-};
-const W = 9700;
+const PAGE_WIDTH = 9700; // in twentieths of a point
+const LABEL_WIDTH = 1500; // the column with "Where", "Do", "Expected"
+const NAVY = '12305C';
+const BAND = 'F3F6FA';
+const LINK = { color: '0F5CC0', underline: {} };
+const MONO = { font: 'Consolas', size: 19 };
+const LINE = { style: BorderStyle.SINGLE, size: 4, color: 'D9E0EA' };
+const NONE = { style: BorderStyle.NONE, size: 0, color: 'auto' };
+const allSides = (line) => ({ top: line, bottom: line, left: line, right: line });
+const fill = (color) => ({ type: ShadingType.CLEAR, fill: color });
 
-const runs = (text, o = {}) =>
+const runs = (text, style = {}) =>
   String(text ?? '')
     .split('\n')
-    .map((t, i) => new TextRun({ text: t, break: i ? 1 : 0, ...o }));
-const para = (text, o = {}) => new Paragraph({ children: runs(text, o), spacing: { after: 80 } });
-const head = (text, level) =>
-  new Paragraph({ text, heading: level, keepNext: true, spacing: { before: 280, after: 120 } });
-
-function table(rows, widths, header = true) {
-  const total = widths.reduce((a, b) => a + b, 0);
-  const w = widths.map((x) => Math.round((x / total) * W));
-  return new Table({
-    width: { size: W, type: WidthType.DXA },
-    columnWidths: w,
-    layout: TableLayoutType.FIXED,
-    rows: rows.map(
-      (r, i) =>
-        new TableRow({
-          tableHeader: header && i === 0,
-          cantSplit: true,
-          children: r.map(
-            (c, j) =>
-              new TableCell({
-                width: { size: w[j], type: WidthType.DXA },
-                margins: { top: 60, bottom: 60, left: 100, right: 100 },
-                borders: { top: LINE, bottom: LINE, left: LINE, right: LINE },
-                shading:
-                  (header && i === 0) || (!header && j === 0) ? { type: ShadingType.CLEAR, fill: 'EEF2F5' } : undefined,
-                children: [para(c || '', { bold: (header && i === 0) || (!header && j === 0), size: 19 })],
-              }),
-          ),
-        }),
-    ),
+    .map((line, i) => new TextRun({ text: line, break: i ? 1 : 0, ...style }));
+const link = (href, children) =>
+  href.startsWith('#')
+    ? new InternalHyperlink({ anchor: href.slice(1), children })
+    : new ExternalHyperlink({ link: href, children });
+const para = (children, rest = {}) => new Paragraph({ children, spacing: { after: 80 }, ...rest });
+const cellRuns = (value, style) =>
+  value?.href ? [link(value.href, runs(value.text, { ...style, ...LINK }))] : runs(value, style);
+/** A heading that links can jump to. */
+const title = (text, level, id) =>
+  new Paragraph({
+    heading: level,
+    keepNext: true,
+    spacing: { before: 260, after: 100 },
+    children: id ? [new Bookmark({ id, children: runs(text) })] : runs(text),
   });
-}
 
 /** Width and height of a PNG, JPG or GIF, read from the start of the file. */
 export function pictureSize(b, type) {
@@ -80,266 +67,235 @@ export function pictureSize(b, type) {
   return null;
 }
 
-const MAX_WIDTH = 600;
-const MAX_HEIGHT = 640;
-
-/** The pictures of one step: those from the procedure, then those added as evidence. */
-async function picturesOf(step, getPicture) {
-  const html = [
-    step.warning,
-    step.where,
-    step.action,
-    step.body,
-    step.expected,
-    step.ifNot,
-    step.evidence,
-    step.note,
-  ].join(' ');
-  const fromText = [...html.matchAll(/\/api\/assets\/([0-9a-f]{40})/g)].map((m) => ({ id: m[1] }));
-  const fromTeam = step.proof.map((p) => ({
-    id: p.id,
-    caption: `Evidence added by ${p.by}, ${p.at.replace('T', ' ').slice(0, 16)} (UTC)`,
-  }));
-  const out = [];
-  for (const { id, caption } of [...fromText, ...fromTeam]) {
-    const picture = await getPicture(id);
-    const size = picture && pictureSize(picture.data, picture.type);
-    if (!size?.width || !size.height) {
-      out.push(para('(A picture is here in the app.)'));
-      continue;
-    }
-    const scale = Math.min(1, MAX_WIDTH / size.width, MAX_HEIGHT / size.height);
-    const type = picture.type.replace('image/', '').replace('jpeg', 'jpg');
-    out.push(
-      new Paragraph({
-        spacing: { before: 120, after: 60 },
-        children: [
-          new ImageRun({
-            type,
-            data: picture.data,
-            transformation: { width: Math.round(size.width * scale), height: Math.round(size.height * scale) },
-          }),
-        ],
-      }),
-    );
-    if (caption) out.push(para(caption, { size: 18 }));
-  }
-  return out;
+const MAX_WIDTH = 520;
+const MAX_HEIGHT = 600;
+function picture(file) {
+  const size = file && pictureSize(file.data, file.type);
+  if (!size?.width || !size.height) return para(runs('(A picture is here in the app.)'));
+  const scale = Math.min(1, MAX_WIDTH / size.width, MAX_HEIGHT / size.height);
+  return para([
+    new ImageRun({
+      type: file.type.replace('image/', '').replace('jpeg', 'jpg'),
+      data: file.data,
+      transformation: { width: Math.round(size.width * scale), height: Math.round(size.height * scale) },
+    }),
+  ]);
 }
 
-/** getPicture(id) returns { data, type } for a stored picture. */
-export async function toWord(v, getPicture) {
-  const r = v.release;
-  const when = (s) => (s ? s.replace('T', ' ').slice(0, 16) : '');
-  const kids = [
-    new Paragraph({ text: r.title, heading: HeadingLevel.TITLE }),
-    para(`Deployment runbook ${v.number}`, { size: 24 }),
-    table(
-      [
-        ['Status', v.statusLabel + (v.closure ? `, ${v.closure.outcomeLabel}` : '')],
-        ['Change number', r.changeNumber || 'Not entered'],
-        ['Release ticket', r.jiraKey || 'None'],
-        ['Release type', r.type],
-        ['Release branch', r.branch || 'Not given'],
-        ['Downtime', r.downtime ? 'Yes' : 'No'],
-        ...(r.clusters || []).map((c) => [`${c.env} cluster`, c.value]),
-        ['UAT date', r.dates?.uat || ''],
-        ['PROD date', r.dates?.prod || 'Not set'],
-        ['Change window', [when(r.windowStart), when(r.windowEnd)].filter(Boolean).join(' to ') || 'Not set'],
-        ['Deployer', r.deployer || 'Not set'],
-        ['Backout owner', r.backoutOwner || 'Not set'],
-      ],
-      [3, 7],
-      false,
-    ),
-  ];
-  if (v.closure)
-    kids.push(
-      head('Result', HeadingLevel.HEADING_1),
-      para(v.closure.summary),
-      para(`Closed by ${v.closure.by} on ${when(v.closure.at)} (UTC)`),
-      ...(v.closure.exceptions ? [para(`Open items accepted at closure: ${v.closure.exceptions}`)] : []),
-    );
-  if (v.gaps.length)
-    kids.push(
-      head('Still missing', HeadingLevel.HEADING_1),
-      table(
-        [
-          ['Importance', 'What'],
-          ...[...v.gaps]
-            .sort((a, b) => (a.level === 'stop' ? 0 : 1) - (b.level === 'stop' ? 0 : 1))
-            .map((g) => [g.level === 'stop' ? 'Must fix' : 'Check', g.text]),
-        ],
-        [2, 8],
-      ),
-    );
-  kids.push(
-    head('What is being deployed', HeadingLevel.HEADING_1),
-    table(
-      [
-        ['Name', 'Build', 'Last good PROD build', 'Jira'],
-        ...r.targets.map((t) => [
-          t.name,
-          t.build || 'Not entered',
-          v.last[t.id]?.PROD ? `${v.last[t.id].PROD.build} (${v.last[t.id].PROD.at.slice(0, 10)})` : 'Not recorded',
-          t.jiras.join(', '),
-        ]),
-      ],
-      [3, 2, 3, 3],
-    ),
-  );
-  for (const t of r.targets)
-    if (t.plugins?.length)
-      kids.push(
-        head(`Plugin versions: ${t.name}`, HeadingLevel.HEADING_2),
-        table(
-          [['Package', 'Version', 'Integrity'], ...t.plugins.map((p) => [p.package, p.version, p.integrity])],
-          [3, 1.4, 5],
-        ),
-      );
-  if (r.items?.length)
-    kids.push(
-      head('Changes in this release', HeadingLevel.HEADING_1),
-      table(
-        [
-          ['Change', 'Jira', 'Assignee', 'Comments'],
-          ...r.items.map((i) => [i.feature, i.jira.join(', '), i.assignee, i.comments]),
-        ],
-        [4, 2, 1.6, 3],
-      ),
-    );
-  kids.push(
-    head('Deployment record', HeadingLevel.HEADING_1),
-    table(
-      [
-        ['Name', 'Environment', 'Build', 'Result', 'By', 'Time (UTC)'],
-        ...r.targets.flatMap((t) =>
-          Object.entries(v.matrix[t.id] || {}).map(([e, m]) => [
-            t.name,
-            e,
-            m.build || '',
-            m.statusLabel,
-            m.by || '',
-            when(m.at),
-          ]),
-        ),
-      ],
-      [3, 1.8, 1.3, 1.8, 1.8, 2],
-    ),
-  );
+// Columns that need more or less room than the others.
+const WIDTHS = {
+  Order: 0.6,
+  Variable: 2,
+  Restart: 0.8,
+  Needed: 0.8,
+  Version: 0.8,
+  Integrity: 3,
+  For: 2.5,
+  Name: 1.6,
+  'What it is': 3.5,
+  Update: 2,
+  Comment: 1.6,
+};
+function table(columns, rows) {
+  const parts = columns.map((c) => WIDTHS[c] || 1.2);
+  const total = parts.reduce((a, b) => a + b, 0);
+  const widths = parts.map((p) => Math.round((p / total) * PAGE_WIDTH));
+  const row = (cells, isHeader) =>
+    new TableRow({
+      tableHeader: isHeader,
+      cantSplit: true,
+      children: cells.map((value, i) => cell(widths[i], value, isHeader)),
+    });
+  return grid(widths, [row(columns, true), ...rows.map((r) => row(r, false))]);
+}
+const grid = (widths, rows, line = LINE) =>
+  new Table({
+    borders: { ...allSides(line), insideHorizontal: line, insideVertical: line },
+    width: { size: PAGE_WIDTH, type: WidthType.DXA },
+    columnWidths: widths,
+    layout: TableLayoutType.FIXED,
+    rows,
+  });
+const cell = (width, value, isHeader) =>
+  new TableCell({
+    width: { size: width, type: WidthType.DXA },
+    margins: { top: 60, bottom: 60, left: 100, right: 100 },
+    borders: allSides(LINE),
+    shading: isHeader ? fill(BAND) : undefined,
+    children: [para(cellRuns(value, { size: 19, bold: isHeader }), { spacing: { after: 0 } })],
+  });
 
-  const groups = [
-    ['before', 'Before the change window'],
-    ['during', 'During the change window'],
-    ['after', 'After the deployment'],
-    ['if-needed', 'Only if needed'],
-  ];
-  for (const [w, label] of groups) {
-    const ps = v.phases.filter((p) => p.when === w);
-    if (!ps.length) continue;
-    kids.push(new Paragraph({ text: label, heading: HeadingLevel.HEADING_1, pageBreakBefore: true }));
-    for (const p of ps) {
-      kids.push(head(p.title, HeadingLevel.HEADING_2));
-      const t = p.showVariables && r.targets.find((x) => x.id === p.targetId);
-      if (t?.variables?.length)
-        kids.push(
-          table(
-            [
-              ['Variable', 'Type', 'DEV', 'UAT', 'PROD', 'COB'],
-              ...t.variables.map((x) => [
-                x.name,
-                x.type,
-                ...['DEV', 'UAT', 'PROD', 'COB'].map((e) => (x.sensitive ? 'In Vault' : x.values?.[e] || '')),
-              ]),
-            ],
-            [3, 0.8, 2, 2, 2, 2],
-          ),
-        );
-      if (p.showDatabase)
-        kids.push(
-          para(`Change: ${r.database.notes || 'Not described'}`),
-          para(`How to reverse it: ${r.database.rollback || 'Not described'}`),
-        );
-      for (const s of p.steps) {
-        kids.push(head(`${s.id}  ${s.title}`, HeadingLevel.HEADING_3));
-        const rows = [
-          ['Before you start', s.warning],
-          ['When', s.when],
-          ['Where', s.where],
-          ['Do', s.action],
-          ['Details', s.body],
-          ['Expected', s.expected],
-          ['If not', s.ifNot],
-          ['Evidence', s.evidence],
-        ]
-          .map(([k, h]) => [k, h ? textOf(h) : ''])
-          .filter(([, t]) => t);
-        rows.push(['Status', [STATUS[s.status], s.by, when(s.at), s.comment].filter(Boolean).join(', ')]);
-        kids.push(table(rows, [2, 8], false), ...(await picturesOf(s, getPicture)));
-      }
+/** Turns the HTML of a step into Word paragraphs: text, lists, commands, tables and pictures. */
+function fromHtml(html, pictures, keepNext) {
+  const out = [];
+  let line = []; // the words of the paragraph that is being read
+  const finish = (rest) => {
+    if (line.length) out.push(para(line, { keepNext, ...rest }));
+    line = [];
+  };
+  const inline = (node, style) => {
+    if (node.nodeType === 3) {
+      const words = unesc(node.rawText).replace(/\s+/g, ' ');
+      if (words.trim() || (words && line.length)) line.push(new TextRun({ text: words, ...style }));
+      return;
     }
-  }
-  kids.push(
-    head('Sign-offs', HeadingLevel.HEADING_1),
-    table(
-      [
-        ['Role', 'Decision', 'Name', 'Time (UTC)', 'Comment'],
-        ...v.signoffs.map((s) => [s.role, s.statusLabel, s.name || '', when(s.at), s.comment || '']),
-      ],
-      [2, 2, 2, 2, 4],
-    ),
-  );
-  if (v.updates.length)
-    kids.push(
-      head('Updates from the team', HeadingLevel.HEADING_1),
-      table(
-        [['Time (UTC)', 'From', 'Update'], ...v.updates.map((u) => [when(u.at), `${u.by} (${u.role})`, u.text])],
-        [2, 3, 7],
-      ),
-    );
-  kids.push(
-    head('Documents used', HeadingLevel.HEADING_1),
-    table(
-      [
-        ['Document', 'Version'],
-        ...v.documents.map((d) => [d.name + (d.starter ? ' (built-in example)' : ''), String(d.version)]),
-      ],
-      [8, 2],
-    ),
-  );
-  kids.push(
-    head('Activity record', HeadingLevel.HEADING_1),
-    table([['Time (UTC)', 'Who', 'What'], ...v.log.map((l) => [when(l.at), l.by, l.text])], [2, 2, 8]),
-  );
+    const tag = node.rawTagName?.toLowerCase();
+    if (tag === 'br') return void line.push(new TextRun({ break: 1 }));
+    if (tag === 'a' && node.getAttribute('href')) {
+      const text = [new TextRun({ text: unesc(node.textContent), ...style, ...LINK })];
+      return void line.push(link(unesc(node.getAttribute('href')), text));
+    }
+    if (tag === 'img' || BLOCKS.has(tag)) return void block(node, style);
+    const next = { ...style };
+    if (['strong', 'b', 'th'].includes(tag)) next.bold = true;
+    if (['em', 'i'].includes(tag)) next.italics = true;
+    if (tag === 'code') Object.assign(next, MONO, { shading: fill(BAND) });
+    if (/^ph(-need)?$/.test(node.getAttribute?.('class') || '')) Object.assign(next, { bold: true, color: '8A4B00' });
+    for (const child of node.childNodes) inline(child, next);
+  };
+  const block = (node, style) => {
+    const tag = node.rawTagName.toLowerCase();
+    finish();
+    if (tag === 'img') {
+      const id = /\/api\/assets\/([0-9a-f]{40})/.exec(node.getAttribute('src') || '')?.[1];
+      out.push(picture(pictures.get(id)));
+    } else if (tag === 'pre') {
+      const text = unesc(node.innerHTML.replace(/<br[^>]*>/gi, '\n').replace(/<[^>]+>/g, '')).replace(/\n$/, '');
+      out.push(para(runs(text, MONO), { keepNext, shading: fill(BAND), spacing: { before: 40, after: 100 } }));
+    } else if (tag === 'ul' || tag === 'ol') {
+      const items = node.childNodes.filter((n) => n.rawTagName?.toLowerCase() === 'li');
+      const first = Number(node.getAttribute('start')) || 1;
+      items.forEach((item, i) => {
+        line.push(new TextRun({ text: tag === 'ol' ? `${first + i}.  ` : '•  ' }));
+        for (const child of item.childNodes) {
+          if (child.rawTagName?.toLowerCase() === 'p') for (const part of child.childNodes) inline(part, style);
+          else inline(child, style);
+        }
+        finish({ indent: { left: 360, hanging: 280 } });
+      });
+    } else if (tag === 'tr') {
+      node.childNodes
+        .filter((n) => n.rawTagName)
+        .forEach((c, i) => {
+          if (i) line.push(new TextRun({ text: '  |  ' }));
+          const bold = c.rawTagName.toLowerCase() === 'th' ? { bold: true } : {};
+          line.push(new TextRun({ text: unesc(c.textContent).replace(/\s+/g, ' ').trim(), ...style, ...bold }));
+        });
+      finish();
+    } else {
+      const bold = /^h\d$/.test(tag) ? { bold: true } : {};
+      for (const child of node.childNodes) inline(child, { ...style, ...bold });
+      finish();
+    }
+  };
+  for (const node of dom(html).childNodes) inline(node, {});
+  finish();
+  return out;
+}
+const BLOCKS = new Set('p div h1 h2 h3 h4 h5 h6 ul ol li pre table thead tbody tr blockquote hr'.split(' '));
 
+/** One step: the title, then one row for each part, with its label on the left. */
+function step(s, pictures) {
+  const row = (label, children, isLast) =>
+    new TableRow({
+      children: [
+        [LABEL_WIDTH, para(runs(label, { bold: true, color: '52607A' }), { keepNext: !isLast })],
+        [PAGE_WIDTH - LABEL_WIDTH, ...children],
+      ].map(
+        ([width, ...content], i) =>
+          new TableCell({
+            width: { size: width, type: WidthType.DXA },
+            margins: { top: 30, bottom: 30, left: i ? 100 : 0, right: 60 },
+            borders: allSides(NONE),
+            shading: label === 'Before you start' && i ? fill('FFF6E6') : undefined,
+            children: content,
+          }),
+      ),
+    });
+  // A step stays on one page when it fits: every part is kept together with the next one.
+  const rows = s.parts.map(([label, html], i) => {
+    const isLast = i === s.parts.length - 1 && !s.result;
+    const content = fromHtml(html, pictures, !isLast);
+    return row(label, content.length ? content : [para([])], isLast);
+  });
+  if (s.result) rows.push(row('Result', [para(runs(s.result))], true));
+  return [
+    title(`${s.number}  ${s.title}`, HeadingLevel.HEADING_3, s.id),
+    ...(rows.length ? [grid([LABEL_WIDTH, PAGE_WIDTH - LABEL_WIDTH], rows, NONE)] : []),
+    ...s.pictures.flatMap((p) => [picture(pictures.get(p.id)), para(runs(p.caption, { size: 18 }))]),
+  ];
+}
+
+function block(b, pictures) {
+  if (b.type === 'step') return step(b, pictures);
+  if (b.type === 'heading') return [title(b.text, HeadingLevel.HEADING_2)];
+  if (b.type === 'table') return [table(b.columns, b.rows), para([])];
+  return [para(runs(b.text))];
+}
+
+const section = (s, pictures) => [
+  title(`${s.number}. ${s.title}`, HeadingLevel.HEADING_1, s.id),
+  ...(s.about ? [para(runs(s.about, { color: '52607A' }))] : []),
+  ...s.blocks.flatMap((b) => block(b, pictures)),
+  para([link('#top', runs('Back to top', LINK))], { spacing: { before: 160, after: 240 } }),
+];
+
+/** pictures: Map of id -> { data, type }. */
+export async function toWord(outline, pictures) {
+  const factWidths = [2600, PAGE_WIDTH - 2600];
+  const facts = outline.facts.map(
+    ([label, value]) =>
+      new TableRow({
+        cantSplit: true,
+        children: [cell(factWidths[0], label, true), cell(factWidths[1], value, false)],
+      }),
+  );
+  const contents = outline.groups.flatMap((g) => [
+    para(runs(g.label, { bold: true, color: '52607A' }), { keepNext: true, spacing: { before: 140, after: 40 } }),
+    ...g.sections.map((s) =>
+      para([link(`#${s.id}`, runs(`${s.number}. ${s.title}`, LINK))], {
+        indent: { left: 280 },
+        spacing: { after: 30 },
+      }),
+    ),
+  ]);
+  const children = [
+    para(runs(`Deployment runbook ${outline.number}`, { color: '52607A' })),
+    new Paragraph({
+      heading: HeadingLevel.TITLE,
+      spacing: { after: 160 },
+      children: [new Bookmark({ id: 'top', children: runs(outline.title) })],
+    }),
+    ...(outline.overview ? [para(runs(outline.overview))] : []),
+    grid(factWidths, facts),
+    title('Contents', HeadingLevel.HEADING_1, 'contents'),
+    ...contents,
+    ...outline.groups.flatMap((g) => g.sections).flatMap((s) => section(s, pictures)),
+  ];
+  const headingStyle = (size, color = NAVY) => ({ run: { size, bold: true, color } });
+  const footer = new Paragraph({
+    children: [
+      new TextRun({ text: `${outline.number}   Page `, size: 17 }),
+      new TextRun({ children: [PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES], size: 17 }),
+    ],
+  });
   const doc = new Document({
     creator: 'Orion Runbook',
-    title: r.title,
+    title: outline.title,
     styles: {
       default: {
-        document: { run: { font: 'Calibri', size: 21 } },
-        title: { run: { size: 44, bold: true, color: '16324A' } },
-        heading1: { run: { size: 30, bold: true, color: '16324A' } },
-        heading2: { run: { size: 25, bold: true, color: '16324A' } },
-        heading3: { run: { size: 22, bold: true } },
+        document: { run: { font: 'Calibri', size: 22 } },
+        title: headingStyle(44),
+        heading1: headingStyle(32),
+        heading2: headingStyle(26),
+        heading3: headingStyle(23, '172033'),
       },
     },
     sections: [
       {
         properties: { page: { margin: { top: 1000, bottom: 1000, left: 1100, right: 1100 } } },
-        footers: {
-          default: new Footer({
-            children: [
-              new Paragraph({
-                children: [
-                  new TextRun({ text: `${v.number}  Page `, size: 17 }),
-                  new TextRun({ children: [PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES], size: 17 }),
-                ],
-              }),
-            ],
-          }),
-        },
-        children: kids,
+        footers: { default: new Footer({ children: [footer] }) },
+        children,
       },
     ],
   });

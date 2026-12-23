@@ -17,6 +17,7 @@ export function valuesFor(rb, targetId, catalog, settings, last) {
     RELEASE_DATE: r.dates?.prod,
     RELEASE_BRANCH: r.branch,
     DEPLOYER: r.deployer,
+    SECONDARY_DEPLOYER: r.secondDeployer,
     BACKOUT_OWNER: r.backoutOwner,
     PROCESS_OWNER: r.processOwner,
   };

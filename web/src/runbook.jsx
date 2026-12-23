@@ -1,5 +1,4 @@
 // One runbook: the header with the facts, the list of phases, and the chosen part.
-import { useEffect, useState } from 'react';
 import {
   Link,
   Loaded,
@@ -30,15 +29,6 @@ export function Runbook({ id }) {
   const { run, canEdit } = useApp();
   const state = useLoad(`/runbooks/${id}`, 10000);
   const part = useUrl().searchParams.get('part') || 'overview';
-  const [printing, setPrinting] = useState(false);
-  useEffect(() => {
-    if (!printing) return undefined;
-    const timer = setTimeout(() => {
-      print();
-      setPrinting(false);
-    }, 400); // give the pictures a moment to appear
-    return () => clearTimeout(timer);
-  }, [printing]);
 
   /** Sends a change and shows the new state at once. */
   const act = async (method, url, body, done) => {
@@ -76,7 +66,7 @@ export function Runbook({ id }) {
 
         return (
           <>
-            <RunbookHeader {...shared} onPrint={() => setPrinting(true)} />
+            <RunbookHeader {...shared} />
             {shared.editable && rb.newerDocs.length > 0 && (
               <Note kind="warn" title="Newer procedures are available">
                 {rb.newerDocs.join(', ')} changed after this runbook was built. Finished steps stay finished.{' '}
@@ -87,21 +77,10 @@ export function Runbook({ id }) {
                 </button>
               </Note>
             )}
-            {printing ? (
-              <div className="stack">
-                <Overview {...shared} open={open} />
-                {rb.phases.map((p) => (
-                  <Phase key={p.id} phase={p} {...shared} print />
-                ))}
-                <Signoff {...shared} />
-                <Activity rb={rb} />
-              </div>
-            ) : (
-              <div className="runbook">
-                <Phases rb={rb} part={phase ? phase.id : part} open={open} />
-                <div>{chosen()}</div>
-              </div>
-            )}
+            <div className="runbook">
+              <Phases rb={rb} part={phase ? phase.id : part} open={open} />
+              <div>{chosen()}</div>
+            </div>
           </>
         );
       }}
@@ -116,7 +95,7 @@ const Fact = ({ label, children }) => (
   </div>
 );
 
-function RunbookHeader({ rb, act, closed, editable, onPrint }) {
+function RunbookHeader({ rb, act, closed, editable }) {
   const { status } = useApp();
   const r = rb.release;
   const { done, total } = rb.progress;
@@ -136,7 +115,12 @@ function RunbookHeader({ rb, act, closed, editable, onPrint }) {
           <a className="btn" href={`/api/runbooks/${rb.id}/export.docx`}>
             Download Word
           </a>
-          <button onClick={onPrint}>Print or PDF</button>
+          <a className="btn" href={`/api/runbooks/${rb.id}/export.html?print`} target="_blank" rel="noreferrer">
+            Save as PDF
+          </a>
+          <a className="btn" href={`/api/runbooks/${rb.id}/export.html`}>
+            Download HTML
+          </a>
         </div>
       </div>
       <dl className="facts">
@@ -163,7 +147,8 @@ function RunbookHeader({ rb, act, closed, editable, onPrint }) {
         <Fact label="Change window">
           {r.windowStart ? `${fmtTime(r.windowStart)} to ${fmtTime(r.windowEnd)}` : fmtDate(r.dates.prod)}
         </Fact>
-        <Fact label="Deployer">{r.deployer}</Fact>
+        <Fact label="Main deployer">{r.deployer}</Fact>
+        <Fact label="Secondary deployer">{r.secondDeployer}</Fact>
         <Fact label="Backout owner">{r.backoutOwner}</Fact>
         <Fact label="Steps finished">
           <progress value={done} max={total || 1} aria-hidden="true" />{' '}

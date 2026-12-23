@@ -9,7 +9,8 @@ export function gapsOf(rb, { settings, catalog, last }) {
   const add = (level, text, area) => g.push({ level, text, area });
   const r = rb.release;
   if (!r.changeNumber) add('stop', 'No change number (CHG). PROD and COB cannot start without it.', 'header');
-  if (!r.deployer) add('stop', 'Nobody is named as the deployer.', 'header');
+  if (!r.deployer) add('stop', 'Nobody is named as the main deployer.', 'header');
+  if (!r.secondDeployer) add('warn', 'Nobody is named as the secondary deployer.', 'header');
   if (!r.backoutOwner) add('stop', 'Nobody is named as the backout owner, who decides on a rollback.', 'header');
   if (!r.dates?.prod) add('warn', 'No PROD release date.', 'header');
   if (!r.windowStart || !r.windowEnd) add('warn', 'The change window start and end are not set.', 'header');

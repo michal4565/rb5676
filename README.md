@@ -39,6 +39,22 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 4. Work through the steps. Record each deployment in the table on the Overview.
 5. Developers and platform engineers add updates. Then sign off and close it.
 
+## The Dashboard
+
+**Dashboard** shows the PROD deployments of the last 6, 12 or 24 months: every service month by month in 3D (drag to turn it, or choose **Table**), releases in each month, the most deployed services, and the next releases. There is nothing to fill in. It uses the results recorded in the runbooks and in **Deployment history**.
+
+## The finished runbook as a file
+
+Open a runbook and choose **Download Word**, **Save as PDF** or **Download HTML**. All three have the same content:
+
+1. Change number, type of deployment, builds, main and secondary deployer, dates.
+2. Contents. Every line is a link, and every section ends with **Back to top**.
+3. What is being deployed, and whether Vault, configuration or the database changes.
+4. The steps in order: before the window, during it, testing after it, and rollback.
+5. Sign-offs, and at the very end every Jira ticket with its link.
+
+**Save as PDF** opens the print window of the browser: choose "Save as PDF" as the printer. The names of your Word procedures and the list of missing things are only in the app, not in the file.
+
 Changed a document? Open the runbook and choose **Use the new text**. Changed the ticket? Open **Edit release** and save. Finished steps stay finished.
 
 ## Who uses it

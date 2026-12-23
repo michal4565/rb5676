@@ -42,7 +42,7 @@ Until you upload your own, a built-in example is used, and the runbook says so.
 
 ## Screenshots
 
-Pictures inside the document stay next to their step, in the runbook and in the Word file you can download from it. PNG and JPG work. If the page says a picture could not be shown, open the document in Word, copy the picture, use Paste Special and choose PNG.
+Pictures inside the document stay next to their step, in the runbook and in the Word, PDF and HTML files you can save from it. PNG and JPG work. If the page says a picture could not be shown, open the document in Word, copy the picture, use Paste Special and choose PNG.
 
 Text inside a screenshot cannot be read. If a command is only in a picture, also write it as text. Check screenshots for passwords and tokens before you upload: the app removes them from text, but not from pictures.
 
@@ -64,6 +64,6 @@ Also fine: lines that start with `[1]`, `[2]`, `[3]`. If a file has neither, eve
 - In a deployment document, the steps before the first title with "PROD" go before the change window.
 - `CHG tag: post-check` puts a config step after the deployment.
 - "after success only" in a title puts a step at the very end.
-- These names are filled in for each release: `<NAMESPACE>` `<CHG_NUMBER>` `<RFP_ID>` `<RELEASE_BRANCH>` `<SERVICE_NAME>` `<SERVICE_REPO>` `<DEPLOYMENT_NAME>` `<CONFIGMAP_NAME>` `<VAULT_PATH>` `<BUILD_NUMBER>` `<PREVIOUS_BUILD>` `<DEPLOYER>` `<BACKOUT_OWNER>`
+- These names are filled in for each release: `<NAMESPACE>` `<CHG_NUMBER>` `<RFP_ID>` `<RELEASE_BRANCH>` `<SERVICE_NAME>` `<SERVICE_REPO>` `<DEPLOYMENT_NAME>` `<CONFIGMAP_NAME>` `<VAULT_PATH>` `<BUILD_NUMBER>` `<PREVIOUS_BUILD>` `<DEPLOYER>` `<SECONDARY_DEPLOYER>` `<BACKOUT_OWNER>`
 
 An old `.doc` file has to be saved as `.docx` in Word first.
