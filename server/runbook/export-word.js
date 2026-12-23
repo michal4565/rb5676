@@ -11,6 +11,7 @@ import {
   Packer,
   PageNumber,
   Paragraph,
+  SectionType,
   ShadingType,
   Table,
   TableCell,
@@ -224,7 +225,7 @@ function step(s, pictures) {
     });
   // A step stays on one page when it fits: every part is kept together with the next one.
   const rows = s.parts.map(([label, html], i) => {
-    const isLast = i === s.parts.length - 1 && !s.result;
+    const isLast = i === s.parts.length - 1 && !s.result && !s.recordAt;
     const content = fromHtml(html, pictures, !isLast);
     return row(label, content.length ? content : [para([])], isLast, label === 'Before you start' && 'FFF6E6');
   });
@@ -234,6 +235,20 @@ function step(s, pictures) {
     if (s.result.comment) text.push(para(runs(s.result.comment)));
     rows.push(row('Result', text, true, band));
   }
+  // For a printed copy: boxes to tick with a pen. On the screen: a link to the same step in the app.
+  if (!s.result && s.recordAt)
+    rows.push(
+      row(
+        'Result',
+        [
+          para([
+            ...runs('\u2610 Done      \u2610 Failed      \u2610 Skipped      ', { color: '52607A' }),
+            link(s.recordAt, runs('Record it in the app', { ...LINK, size: 19 })),
+          ]),
+        ],
+        true,
+      ),
+    );
   return [
     title(`${s.number}  ${s.title}`, HeadingLevel.HEADING_3, s.id),
     ...(rows.length ? [grid([LABEL_WIDTH, PAGE_WIDTH - LABEL_WIDTH], rows, NONE)] : []),
@@ -241,7 +256,25 @@ function step(s, pictures) {
   ];
 }
 
+/** The coloured box that asks the reader to record the results. The address is written out for a printed copy. */
+const comeBack = (b) => {
+  const inside = { shading: fill('E8F1FD'), indent: { left: 120, right: 120 }, keepNext: true };
+  return [
+    para(runs(b.title, { bold: true, color: NAVY }), { ...inside, spacing: { before: 160, after: 0 } }),
+    para(runs(b.text), { ...inside, spacing: { after: 0 } }),
+    para(
+      [link(b.href, runs(b.label, { ...LINK, bold: true })), ...runs(`   ${b.href}`, { size: 16, color: '52607A' })],
+      {
+        ...inside,
+        keepNext: false,
+        spacing: { after: 120 },
+      },
+    ),
+  ];
+};
+
 function block(b, pictures) {
+  if (b.type === 'comeBack') return comeBack(b);
   if (b.type === 'step') return step(b, pictures);
   if (b.type === 'heading') return [title(b.text, HeadingLevel.HEADING_2)];
   if (b.type === 'table') return [table(b.columns, b.rows), para([])];
@@ -252,7 +285,18 @@ const section = (s, pictures) => [
   title(`${s.number}. ${s.title}`, HeadingLevel.HEADING_1, s.id, s.number === 1), // page 1 is for the contents
   ...(s.about ? [para(runs(s.about, { color: '52607A' }))] : []),
   ...s.blocks.flatMap((b) => block(b, pictures)),
-  para([link('#top', runs('Back to top', LINK))], { spacing: { before: 160, after: 240 } }),
+  para(
+    [
+      link('#top', runs('Back to top', LINK)),
+      ...(s.recordAt
+        ? [
+            ...runs('        '),
+            link(s.recordAt, runs(`Finished? Record part ${s.number} in Orion Runbook`, { ...LINK, bold: true })),
+          ]
+        : []),
+    ],
+    { spacing: { before: 160, after: 240 } },
+  ),
 ];
 
 /** pictures: Map of id -> { data, type }. */
@@ -285,7 +329,7 @@ export async function toWord(outline, pictures) {
       ),
     ]),
   ]);
-  const children = [
+  const firstPage = [
     para(runs(`Deployment runbook ${outline.number}`, { color: '52607A' })),
     new Paragraph({
       heading: HeadingLevel.TITLE,
@@ -294,16 +338,21 @@ export async function toWord(outline, pictures) {
     }),
     ...(outline.overview ? [para(runs(outline.overview))] : []),
     grid(factWidths, facts),
+    ...(outline.start ? comeBack(outline.start) : []),
     title('Contents', HeadingLevel.HEADING_1, 'contents'),
-    ...contents,
-    ...outline.groups.flatMap((g) => g.sections).flatMap((s) => section(s, pictures)),
   ];
+  const parts = outline.groups.flatMap((g) => g.sections).flatMap((s) => section(s, pictures));
   const headingStyle = (size, color = NAVY) => ({ run: { size, bold: true, color } });
   const footer = new Paragraph({
     children: [
       new TextRun({ text: `${outline.number}   Page `, size: 17 }),
       new TextRun({ children: [PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES], size: 17 }),
     ],
+  });
+  const area = (type, children, column) => ({
+    properties: { type, column, page: { margin: { top: 1000, bottom: 1000, left: 1100, right: 1100 } } },
+    footers: { default: new Footer({ children: [footer] }) },
+    children,
   });
   const doc = new Document({
     creator: 'Orion Runbook',
@@ -318,11 +367,9 @@ export async function toWord(outline, pictures) {
       },
     },
     sections: [
-      {
-        properties: { page: { margin: { top: 1000, bottom: 1000, left: 1100, right: 1100 } } },
-        footers: { default: new Footer({ children: [footer] }) },
-        children,
-      },
+      area(SectionType.CONTINUOUS, firstPage),
+      area(SectionType.CONTINUOUS, contents, { count: 2, space: 400 }), // two columns, so it stays on page 1
+      area(SectionType.CONTINUOUS, parts), // continuous: only then does Word make the two columns equally long
     ],
   });
   return Packer.toBuffer(doc);

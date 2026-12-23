@@ -3,9 +3,10 @@
 // deployment. Where a step came from, and what is still missing, stays in the app.
 //
 // outline  { number, title, overview, facts: [[label, cell]], groups: [{ label, sections }] }
-// section  { id, number, title, about, blocks, changes }. changes: [[label, 'Yes' or 'No', cell]], shown in the contents
-// block    { type: 'text', text } | { type: 'heading', text } | { type: 'table', columns, rows }
-//          | { type: 'step', id, number, title, parts: [[label, html]], pictures: [{ id, caption }], result }
+// section  { id, number, title, about, blocks, changes, phaseId, recordAt }. recordAt: where the app takes the results.
+//           changes: [[label, 'Yes' or 'No', cell]], shown in the contents
+// block    { type: 'comeBack', title, text, href, label } | { type: 'text', text } | { type: 'heading', text } | { type: 'table', columns, rows }
+//          | { type: 'step', key, id, number, title, parts: [[label, html]], pictures: [{ id, caption }], result, recordAt }
 //          result: { kind: 'good' | 'bad' | 'warn' | 'open', text, comment }
 // cell     text, or { text, href }, or a list of these. A href that starts with # is a place in the same document.
 import { ENVS, STEP_STATUS } from '../helpers.js';
@@ -33,22 +34,66 @@ const COMMAND =
   /<p>((?:\$ |curl |oc |kubectl |helm |git (?:clone|checkout|pull|push|tag|add|commit|merge)\b)[\s\S]*?)<\/p>/g;
 const showCommands = (html) => html.replace(COMMAND, '<pre><code>$1</code></pre>');
 
-export function outlineOf(v, { jiraBase = '' } = {}) {
+/**
+ * appUrl: the address of the app. With it, the file tells the reader to come back, and links to the right place.
+ * A closed runbook has nothing left to record.
+ */
+export function outlineOf(v, { jiraBase = '', appUrl = '' } = {}) {
   const r = v.release;
+  const home = appUrl && !v.closure ? `${appUrl}/runbooks/${v.id}` : '';
   const tickets = ticketsOf(r, jiraBase);
-  const phases = (when) => v.phases.filter((p) => p.when === when).map((p) => phaseSection(v, p));
+  const phases = (when) => v.phases.filter((p) => p.when === when).map((p) => phaseSection(v, p, home));
   const groups = [
     { label: 'This release', sections: [deployed(v), updates(v)] },
     ...GROUPS.map(([when, label]) => ({ label, sections: phases(when) })),
-    { label: 'Records', sections: [record(v), signoffs(v), teamUpdates(v), result(v), tickets] },
+    {
+      label: 'Records',
+      sections: [home && comeBack(home), record(v), signoffs(v), teamUpdates(v), result(v), tickets],
+    },
   ]
     .map((g) => ({ ...g, sections: g.sections.filter(Boolean) }))
     .filter((g) => g.sections.length);
 
   numberAll(groups);
   linkSteps(groups);
-  return { number: v.number, title: r.title, overview: r.overview, facts: factsOf(r, tickets), groups };
+  return {
+    number: v.number,
+    title: r.title,
+    overview: r.overview,
+    facts: factsOf(r, tickets),
+    start: home && {
+      type: 'comeBack',
+      title: 'Come back when you are done',
+      text: 'Follow this copy step by step. Then record the results in Orion Runbook, so the team has the record.',
+      href: `${home}#record`,
+      label: 'Record the results',
+    },
+    groups,
+  };
 }
+
+const comeBack = (home) => ({
+  id: 'come-back',
+  title: 'Record the results in Orion Runbook',
+  blocks: [
+    {
+      type: 'comeBack',
+      title: 'The deployment is over. Please finish the record.',
+      text: 'Every part and step has the same number in the app as in this copy. If all went well, one click records it.',
+      href: `${home}#record`,
+      label: 'Open this runbook and record the results',
+    },
+    table(
+      ['What to enter', 'Where'],
+      [
+        ['The result of each step, or of a whole part', { text: 'Quick finish', href: `${home}#record` }],
+        ['What went wrong: write it in the comment of the step', { text: 'Overview', href: home }],
+        ['Screenshots as evidence', { text: 'Overview', href: home }],
+        ['Sign-offs and the final result', { text: 'Updates, sign-off, closing', href: `${home}?part=signoff` }],
+      ],
+    ),
+  ],
+});
 
 function factsOf(r, tickets) {
   const builds = r.targets.filter((t) => t.build).map((t) => `${t.name}: ${t.build}`);
@@ -148,10 +193,11 @@ function updates(v) {
   };
 }
 
-function phaseSection(v, phase) {
+function phaseSection(v, phase, home) {
   const r = v.release;
   const suffix = (s) => (phase.id === 'close' ? r.targets.find((t) => t.id === s.targetId)?.name : '');
-  const toBlock = (s) => stepBlock(s, suffix(s), r.timeZone);
+  const recordAt = home && `${home}?part=${encodeURIComponent(phase.id)}`;
+  const toBlock = (s) => stepBlock(s, suffix(s), r.timeZone, recordAt);
   const blocks = [];
   if (phase.showDatabase)
     blocks.push(
@@ -165,16 +211,19 @@ function phaseSection(v, phase) {
     blocks.push(heading('Checks for every release'));
   }
   blocks.push(...usual.map(toBlock));
-  if (phase.references.length) blocks.push(heading('Commands for these steps'), ...phase.references.map(toBlock));
+  if (phase.references.length)
+    blocks.push(heading('Commands for these steps'), ...phase.references.map((s) => ({ ...toBlock(s), recordAt: '' })));
   return {
     id: sectionId(phase.id),
+    phaseId: phase.id,
+    recordAt,
     title: phase.title,
     about: phase.manual ? 'This service is deployed by hand. Check that these steps fit it before you start.' : '',
     blocks,
   };
 }
 
-function stepBlock(s, suffix, timeZone) {
+function stepBlock(s, suffix, timeZone, recordAt) {
   if (s.missing) return text(NOT_WRITTEN);
   const parts = [
     ['Before you start', s.warning],
@@ -189,6 +238,8 @@ function stepBlock(s, suffix, timeZone) {
   const started = s.status !== 'todo';
   return {
     type: 'step',
+    key: s.key,
+    recordAt: recordAt && ['todo', 'doing'].includes(s.status) ? `${recordAt}&step=${encodeURIComponent(s.key)}` : '',
     sourceId: s.id,
     title: s.title + (suffix ? `: ${suffix}` : ''),
     parts: parts.filter(([, html]) => html).map(([label, html]) => [label, showCommands(html)]),

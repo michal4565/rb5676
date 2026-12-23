@@ -82,6 +82,9 @@ export function loadConfig(env = process.env) {
     host: env.HOST || '127.0.0.1',
     dataDir: absolute(env.RUNBOOK_DATA_DIR || 'data'),
     docsDir: absolute(env.RUNBOOK_DOCS_DIR || 'documents'),
+    // The address people open. Used for the links in downloaded files. Empty: the address of the download.
+    appUrl: link(env.RUNBOOK_APP_URL).replace(/\/+$/, ''),
+    speech: !/^(0|false|no|off)$/i.test(env.RUNBOOK_SPEECH || ''), // the microphone buttons
     docsEvery: 5000, // milliseconds between two looks at that folder
     starterDir: absolute('starter-documents'),
     databaseUrl: env.DATABASE_URL || '',

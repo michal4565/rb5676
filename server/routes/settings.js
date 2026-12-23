@@ -30,6 +30,7 @@ export function addSettingsRoutes(api, { store, config, settings, catalog, activ
       jiraAddress: config.jira.base,
       jiraNeedsEmail: config.jira.auth === 'basic',
       confluenceAddress: config.confluence.base,
+      speech: config.speech,
       roles: ROLES,
       labels: {
         step: STEP_STATUS,

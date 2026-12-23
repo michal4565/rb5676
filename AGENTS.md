@@ -34,14 +34,14 @@ A saved runbook holds a copy of its steps, so a later change to a document does 
 | `server/config.js` | Every setting from `.env` |
 | `server/auth/` | Sign-in (LDAP), sessions, levels |
 | `server/routes/` | The addresses the browser calls, one file for each subject |
-| `server/documents/` | Word file to steps |
+| `server/documents/` | Word file to steps. `write.js` goes the other way: steps typed in the app become a Word file |
 | `server/sources/` | Reading Jira and Confluence |
-| `server/runbook/` | Making, checking, showing and exporting a runbook. `outline.js` decides the content and order of the finished file; `export-word.js` and `export-html.js` only draw it. `finish.js` is Quick finish and its undo, `links.js` makes tickets and tools clickable, `refresh.js` takes over changed Word documents |
+| `server/runbook/` | Making, checking, showing and exporting a runbook. `outline.js` decides the content and order of the finished file; `export-word.js` and `export-html.js` only draw it. `finish.js` is Quick finish and its undo, `links.js` makes tickets and tools clickable, `refresh.js` takes over changed Word documents, `needs.js` says which procedures a release needs and which are missing |
 | `server/store/` | Saving: memory, local files, Postgres |
 | `server/catalog.js` | The first list of services, and the default settings |
 | `server/activity.js` | The record of who used the app and what they did, for the Usage page |
 | `server/redact.js` | Removes passwords and tokens from text |
-| `web/src/` | The screens (React), one file for each screen. Shared parts are in `lib.jsx` |
+| `web/src/` | The screens (React), one file for each screen. Shared parts are in `lib.jsx`. `release-form.jsx` holds the questions of a release (`release-steps.jsx` and `release-target.jsx` are its pages, `procedures.jsx` the box for one procedure), `start-panel.jsx` the two ways to work, `follow.jsx` one step at a time, `speak.jsx` the microphone |
 | `starter-documents/` | Built-in examples, used until a real document is uploaded |
 | `test/` | Tests, and `demo.js` with made-up data |
 
@@ -55,6 +55,7 @@ A saved runbook holds a copy of its steps, so a later change to a document does 
 6. Settings of the app start with `RUNBOOK_`.
 7. A new action that changes something also calls `activity.record(...)`, without secret values.
 8. Only free, open source libraries.
+9. The numbers of parts and steps are the same in the app and in a downloaded file. Both come from `outline.js`.
 
 ## Style
 

@@ -5,6 +5,7 @@ import { checkDocs } from '../documents/checks.js';
 import { importDocument } from '../documents/import.js';
 import { ROLES } from '../documents/roles.js';
 import { loadDocumentsFolder } from '../documents/folder.js';
+import { writeProcedure } from '../documents/write.js';
 import { who } from '../auth/routes.js';
 
 const MB = 1024 * 1024;
@@ -79,6 +80,16 @@ export function addDocumentRoutes(api, { store, config, activity, documentsChang
     }
     await documentsChanged();
     res.json(results);
+  });
+
+  /** Steps typed in the app. They are kept as a Word file. */
+  api.post('/documents/written', async (req, res) => {
+    const by = who(req);
+    const role = oneOf(req.body.role, Object.keys(ROLES), 'document type');
+    const doc = await writeProcedure(store, config, { role, steps: req.body.steps, by });
+    activity.record(req.user, 'procedure', `Wrote the steps for ${ROLES[role]}`, `/documents/${doc.id}`);
+    await documentsChanged();
+    res.json(brief(doc));
   });
 
   api.patch('/documents/:id', async (req, res) => {

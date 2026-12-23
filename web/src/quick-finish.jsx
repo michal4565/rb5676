@@ -40,7 +40,7 @@ function lineOf(rb, label, phase, result) {
 /** The runbook as a few stages, in the order of the work. */
 function stagesOf(rb) {
   const phase = (id) => rb.phases.find((p) => p.id === id);
-  const lines = (when) => rb.phases.filter((p) => p.when === when).map((p) => lineOf(rb, p.title, p));
+  const lines = (when) => rb.phases.filter((p) => p.when === when).map((p) => lineOf(rb, `${p.number}. ${p.title}`, p));
   const deployed = (env, prefix) =>
     rb.release.targets.map((t) => lineOf(rb, t.name, prefix && phase(`${prefix}.${t.id}`), { targetId: t.id, env }));
   const isEarly = (line) => !/^(uat\.|go\/)/.test(line.key);
@@ -55,8 +55,11 @@ function stagesOf(rb) {
   ].filter((s) => s.lines.length);
 }
 
-/** Returns finish(work) and the small window it needs when the change number is still missing. */
-export function useFinish(rb, act) {
+/**
+ * Returns finish(work) and the small window it needs when the change number is still missing.
+ * afterNumber runs when the work was finished from that window.
+ */
+export function useFinish(rb, act, afterNumber = () => {}) {
   const { message, say } = useApp();
   const [waiting, setWaiting] = useState(null); // work that waits for the change number
   const dialog = useRef();
@@ -75,6 +78,7 @@ export function useFinish(rb, act) {
     }
     const next = await act('POST', '/finish', { ...work, changeNumber }, 'Done. You can undo this.');
     if (next) setWaiting(null);
+    if (next && changeNumber) afterNumber(next);
     return next;
   };
   const askNumber = waiting && (
@@ -148,8 +152,9 @@ export function QuickFinish({ rb, act, open }) {
 
   return (
     <Section
-      title="Quick finish"
+      title="Quick finish: record the results"
       about="One click finishes a whole stage. Open a stage to do one service, or tick several and finish them together."
+      id="record"
       className="section quick noprint"
       actions={
         selected.length ? (

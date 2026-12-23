@@ -1,14 +1,15 @@
 // One phase of the runbook as a run sheet. The next step to do is open; the others are one line each.
-import { useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, ImagePlus } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, ImagePlus, Plus } from 'lucide-react';
 import { UndoLast, resultsOf, useFinish } from './quick-finish.jsx';
-import { Html, Note, Section, State, StepIcon, Table, fmtTime, useApp } from './lib.jsx';
+import { Speak } from './speak.jsx';
+import { Field, Html, Link, Note, Section, State, StepIcon, Table, fmtTime, formValues, useApp } from './lib.jsx';
 
 export const FINISHED = ['done', 'skipped', 'na'];
 const isOpen = (step) => ['todo', 'doing'].includes(step.status);
 const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
 
-export function Phase({ phase, rb, act, editable, next: nextPhase, open }) {
+export function Phase({ phase, rb, act, editable, next: nextPhase, open, wanted }) {
   const [showAll, setShowAll] = useState(false);
   const [chosen, setChosen] = useState([]); // keys of steps
   const [finish, askNumber] = useFinish(rb, act);
@@ -30,14 +31,16 @@ export function Phase({ phase, rb, act, editable, next: nextPhase, open }) {
     before: 'This can be finished before the change window opens.',
     during:
       target &&
-      `Build ${target.build || 'not entered yet'}. Roll back to ${rb.last[target.id]?.PROD?.build || 'a build that is not recorded yet'}.`,
+      `${target.build ? `Build ${target.build}. ` : ''}Roll back to ${rb.last[target.id]?.PROD?.build || 'a build that is not recorded yet'}.`,
     'if-needed': 'Only when the deployment has to be reversed. The main deployer decides.',
   }[phase.when];
   return (
     <section className="phase stack">
       <header className="phase-head">
         <div>
-          <h2>{phase.title}</h2>
+          <h2>
+            {phase.number}. {phase.title}
+          </h2>
           {about && <p className="muted">{about}</p>}
         </div>
         <div className="row noprint">
@@ -103,11 +106,17 @@ export function Phase({ phase, rb, act, editable, next: nextPhase, open }) {
             chosen={chosen.includes(s.key)}
             choose={choose}
             isNext={s === next && phase.when !== 'if-needed'}
-            openAtFirst={showAll || s === next}
+            openAtFirst={showAll || s === next || s.key === wanted}
+            wanted={s.key === wanted}
             suffix={phase.id === 'close' ? rb.release.targets.find((t) => t.id === s.targetId)?.name : ''}
           />
         ))}
       </ol>
+      {editable && (
+        <div className="noprint">
+          <AddStep phase={phase} act={act} label="Add a step to this part" />
+        </div>
+      )}
       {phase.references.length > 0 && (
         <details className="section fold">
           <summary>Exact commands from your other procedures ({phase.references.length})</summary>
@@ -138,7 +147,7 @@ export function Phase({ phase, rb, act, editable, next: nextPhase, open }) {
   );
 }
 
-const Plugins = ({ list }) => (
+export const Plugins = ({ list }) => (
   <Section title="Plugin versions" flush>
     <Table columns={['Package', 'Version', 'Integrity']}>
       {list.map((p) => (
@@ -152,7 +161,7 @@ const Plugins = ({ list }) => (
   </Section>
 );
 
-const Variables = ({ list }) => (
+export const Variables = ({ list }) => (
   <Section title="Variables" flush>
     <Table columns={['Variable', 'Type', ...ENVS]}>
       {list.map((v) => (
@@ -177,7 +186,7 @@ const Variables = ({ list }) => (
   </Section>
 );
 
-function StepText({ step: s }) {
+export function StepText({ step: s }) {
   const rows = [
     ['When', s.when],
     ['Where', s.where],
@@ -211,24 +220,22 @@ function StepText({ step: s }) {
   );
 }
 
-function Step({ step: s, timeZone, act, editable, chosen, choose, isNext, openAtFirst, suffix }) {
-  const { status, say } = useApp();
-  const [toggled, setToggled] = useState(null); // null: follow openAtFirst
+/** What can be done with one step: its result, comment and pictures. Shared with the step by step screen. */
+export function useStep(s, act, onSaved = () => {}) {
+  const { say } = useApp();
   const [draft, setDraft] = useState(null); // a comment that is not saved yet
-  const file = useRef();
-  const finished = FINISHED.includes(s.status);
-  const open = toggled ?? openAtFirst;
   const url = `/steps/${encodeURIComponent(s.key)}`;
   const comment = draft ?? s.comment;
 
   const setStatus = async (next) => {
     if (['failed', 'skipped'].includes(next) && !comment.trim())
       return say('Write a short reason in the comment first.', 'bad');
-    if (await act('PATCH', url, { status: next, comment })) {
+    const saved = await act('PATCH', url, { status: next, comment });
+    if (saved) {
       setDraft(null);
-      setToggled(null);
+      onSaved();
     }
-    return undefined;
+    return saved;
   };
   const saveComment = async () => {
     if (await act('PATCH', url, { comment })) setDraft(null);
@@ -239,11 +246,105 @@ function Step({ step: s, timeZone, act, editable, chosen, choose, isNext, openAt
     e.target.value = '';
     await act('POST', `${url}/proof`, form, 'Picture added');
   };
+  return { draft, comment, setDraft, setStatus, saveComment, addPicture };
+}
+
+/** Who gave the result of a step, and when. */
+export function Signed({ step: s, timeZone }) {
+  const { status } = useApp();
+  return (
+    <span className={`signed ${s.status}`}>
+      {[
+        status.labels.step[s.status],
+        s.by && `${s.status === 'done' ? 'signed off' : 'recorded'} by ${s.by}`,
+        fmtTime(s.at, timeZone),
+      ]
+        .filter(Boolean)
+        .join(', ')}
+    </span>
+  );
+}
+
+export const Proof = ({ list }) =>
+  list.length > 0 && (
+    <div className="proof">
+      {list.map((p) => (
+        <a key={p.id} href={`/api/assets/${p.id}`} target="_blank" rel="noreferrer">
+          <img src={`/api/assets/${p.id}`} alt={`Evidence added by ${p.by}`} />
+        </a>
+      ))}
+    </div>
+  );
+
+/** Adds a step to this runbook only. */
+export function AddStep({ phase, after, act, label = 'Add a step' }) {
+  const [open, setOpen] = useState(false);
+  const dialog = useRef();
+  useEffect(() => {
+    if (open) dialog.current.showModal();
+  }, [open]);
+  const save = async (e) => {
+    e.preventDefault();
+    const body = { ...formValues(e.currentTarget), phaseId: phase.id, after };
+    if (await act('POST', '/own-steps', body, 'Step added')) setOpen(false);
+  };
+  return (
+    <>
+      <button type="button" className="plain" onClick={() => setOpen(true)}>
+        <Plus size={16} aria-hidden="true" />
+        {label}
+      </button>
+      {open && (
+        <dialog ref={dialog} onClose={() => setOpen(false)}>
+          <form className="stack" onSubmit={save}>
+            <h2>Add a step to {phase.title}</h2>
+            <p className="small muted">Only for this runbook. Your Word document stays as it is.</p>
+            <Field label="Title">
+              <Speak>
+                <input name="title" required />
+              </Speak>
+            </Field>
+            <Field label="What to do">
+              <Speak>
+                <textarea name="action" />
+              </Speak>
+            </Field>
+            <Field label="What you should see (optional)">
+              <Speak>
+                <input name="expected" />
+              </Speak>
+            </Field>
+            <div className="row">
+              <button className="primary">Add the step</button>
+              <button type="button" onClick={() => setOpen(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </dialog>
+      )}
+    </>
+  );
+}
+
+function Step({ step: s, timeZone, act, editable, chosen, choose, isNext, openAtFirst, wanted, suffix }) {
+  const { status } = useApp();
+  const [toggled, setToggled] = useState(null); // null: follow openAtFirst
+  const file = useRef();
+  const finished = FINISHED.includes(s.status);
+  const open = toggled ?? openAtFirst;
+  const { draft, comment, setDraft, setStatus, saveComment, addPicture } = useStep(s, act, () => setToggled(null));
+  const line = useRef();
+  // Opened from a link in the downloaded file.
+  useEffect(() => {
+    if (wanted) line.current.scrollIntoView({ block: 'center' });
+  }, [wanted]);
   const Arrow = open ? ChevronDown : ChevronRight;
 
   return (
     <li
-      className={`step ${finished ? 'finished' : ''} ${isNext ? 'next' : ''} ${s.status === 'failed' ? 'failed' : ''}`}
+      ref={line}
+      className={`step ${finished ? 'finished' : ''} ${isNext ? 'next' : ''} ${s.status === 'failed' ? 'failed' : ''} ${wanted ? 'wanted' : ''}`}
     >
       <div className="with-tick">
         {editable && (
@@ -258,47 +359,39 @@ function Step({ step: s, timeZone, act, editable, chosen, choose, isNext, openAt
         )}
         <button className="line" aria-expanded={open} onClick={() => setToggled(!open)}>
           <StepIcon status={s.status} />
-          <span className="mono id">{s.id}</span>
+          <span className="id">
+            <b className="num">{s.number}</b> <span className="mono">{s.id}</span>
+          </span>
           <span className="name">
             {s.title}
             {suffix && `: ${suffix}`}
           </span>
-          {s.tbd && <State kind="warn">{s.missing ? 'No document' : 'Has TBD'}</State>}
-          {s.status !== 'todo' && (
-            <span className={`signed ${s.status}`}>
-              {[
-                status.labels.step[s.status],
-                s.by && `${s.status === 'done' ? 'signed off' : 'recorded'} by ${s.by}`,
-                fmtTime(s.at, timeZone),
-              ]
-                .filter(Boolean)
-                .join(', ')}
-            </span>
-          )}
+          {s.own && <span className="small muted">Added for this release</span>}
+          {s.tbd && <State kind={s.missing ? 'bad' : 'warn'}>{s.missing ? 'No document' : 'Has TBD'}</State>}
+          {s.status !== 'todo' && <Signed step={s} timeZone={timeZone} />}
           <Arrow size={16} aria-hidden="true" className="noprint" />
         </button>
       </div>
       {open && (
         <div className="content">
           <StepText step={s} />
-          {s.proof.length > 0 && (
-            <div className="proof">
-              {s.proof.map((p) => (
-                <a key={p.id} href={`/api/assets/${p.id}`} target="_blank" rel="noreferrer">
-                  <img src={`/api/assets/${p.id}`} alt={`Evidence added by ${p.by}`} />
-                </a>
-              ))}
-            </div>
+          {s.missing && (
+            <Link className="btn" to={`/documents?for=${s.role || ''}`}>
+              Add the document now
+            </Link>
           )}
+          <Proof list={s.proof} />
           {s.comment && !editable && <p>Comment: {s.comment}</p>}
           {editable && (
             <div className="result noprint">
-              <input
-                aria-label={`Comment for ${s.id}`}
-                placeholder="Comment, or the reason when it failed or was skipped"
-                value={comment}
-                onChange={(e) => setDraft(e.target.value)}
-              />
+              <Speak>
+                <input
+                  aria-label={`Comment for ${s.id}`}
+                  placeholder="Comment, or the reason when it failed or was skipped"
+                  value={comment}
+                  onChange={(e) => setDraft(e.target.value)}
+                />
+              </Speak>
               {draft !== null && draft !== s.comment && (
                 <button className="plain" onClick={saveComment}>
                   Save comment
@@ -319,6 +412,11 @@ function Step({ step: s, timeZone, act, editable, chosen, choose, isNext, openAt
               {!finished && (
                 <button className="primary" onClick={() => setStatus('done')}>
                   Mark done
+                </button>
+              )}
+              {s.own && s.status === 'todo' && (
+                <button className="plain" onClick={() => act('DELETE', `/own-steps/${encodeURIComponent(s.key)}`)}>
+                  Remove this step
                 </button>
               )}
             </div>

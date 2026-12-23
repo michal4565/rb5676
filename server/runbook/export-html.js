@@ -51,6 +51,15 @@ img { display: block; max-width: 100%; height: auto; border: 1px solid var(--lin
 figure { margin: 12px 0 0; }
 .ph-need, .ph { color: var(--warn); font-weight: 600; }
 .top { font-size: 14px; }
+.top .record { margin-left: 20px; font-weight: 600; }
+.come-back { margin-top: 20px; padding: 14px 18px; border-left: 4px solid var(--link); border-radius: 6px; background: #e8f1fd; }
+.come-back b { color: var(--navy); }
+.come-back .go { display: inline-block; margin-top: 8px; padding: 7px 16px; border-radius: 6px; background: var(--link); color: #fff; font-weight: 600; text-decoration: none; }
+.come-back .address { margin-left: 12px; font-size: 13px; color: var(--quiet); overflow-wrap: anywhere; }
+.boxes { color: var(--quiet); }
+.step .boxes > * + * { margin-top: 0; }
+.boxes span { display: inline-block; margin-right: 18px; }
+.boxes i { display: inline-block; width: 13px; height: 13px; margin-right: 6px; border: 1.5px solid var(--quiet); border-radius: 3px; vertical-align: -2px; }
 @media print {
   @page { margin: 16mm 14mm; }
   body { background: none; font-size: 10.5pt; }
@@ -67,6 +76,9 @@ figure { margin: 12px 0 0; }
   .contents h3 { padding-top: 9px; font-size: 9.5pt; }
   .contents li { margin-top: 2px; }
   .contents .changes { font-size: 9pt; }
+  .come-back { margin-top: 14px; padding: 8px 14px; break-inside: avoid; }
+  .come-back .go { margin-top: 4px; padding: 3px 12px; }
+  .come-back .address { font-size: 8.5pt; }
   * { print-color-adjust: exact; }
 }
 `;
@@ -93,21 +105,30 @@ export function toHtmlFile(outline, pictures, { forPrint = false } = {}) {
   const withPictures = (html) =>
     html.replace(/<img[^>]*\/api\/assets\/([0-9a-f]{40})[^>]*>/g, (_, id) => image(id, 'Screenshot for this step'));
 
+  // For a printed copy: boxes to tick with a pen. On the screen: a link to the same step in the app.
+  const boxes = (s) =>
+    s.recordAt
+      ? `<dt>Result</dt><dd class="boxes">${['Done', 'Failed', 'Skipped'].map((x) => `<span><i></i>${x}</span>`).join('')}<a href="${esc(s.recordAt)}" target="_blank" rel="noopener noreferrer">Record it in the app</a></dd>`
+      : '';
+  const comeBack = (b) => `<div class="come-back"><p><b>${esc(b.title)}</b></p><p>${esc(b.text)}</p>
+<a class="go" href="${esc(b.href)}" target="_blank" rel="noopener noreferrer">${esc(b.label)}</a><span class="address">${esc(b.href)}</span></div>`;
+
   const step = (s) => `<div class="step" id="${s.id}">
 <h4>${s.number} ${esc(s.title)}</h4>
-${s.parts.length || s.result ? '<dl>' : ''}${s.parts
+${s.parts.length || s.result || s.recordAt ? '<dl>' : ''}${s.parts
     .map(([label, html]) => {
       const first = label === 'Before you start';
       return `<dt${first ? ' class="warn"' : ''}>${label}</dt><dd${first ? ' class="before"' : ''}>${withPictures(html)}</dd>`;
     })
     .join(
       '\n',
-    )}${s.result ? `<dt>Result</dt><dd class="result ${s.result.kind}"><b>${esc(s.result.text)}</b>${s.result.comment ? `<br>${esc(s.result.comment)}` : ''}</dd>` : ''}${s.parts.length || s.result ? '</dl>' : ''}
+    )}${s.result ? `<dt>Result</dt><dd class="result ${s.result.kind}"><b>${esc(s.result.text)}</b>${s.result.comment ? `<br>${esc(s.result.comment)}` : ''}</dd>` : boxes(s)}${s.parts.length || s.result || s.recordAt ? '</dl>' : ''}
 ${s.pictures.map((p) => `<figure>${image(p.id, p.caption)}<figcaption class="quiet">${esc(p.caption)}</figcaption></figure>`).join('')}
 </div>`;
 
   const block = (b) => {
     if (b.type === 'step') return step(b);
+    if (b.type === 'comeBack') return comeBack(b);
     if (b.type === 'heading') return `<h3>${esc(b.text)}</h3>`;
     if (b.type === 'table')
       return `<table><thead>${row('th', b.columns)}</thead><tbody>${b.rows.map((r) => row('td', r)).join('\n')}</tbody></table>`;
@@ -129,6 +150,7 @@ ${forPrint ? '<script src="/print.js"></script>' : ''}
 <h1>${esc(outline.title)}</h1>
 ${outline.overview ? `<p class="overview">${esc(outline.overview)}</p>` : ''}
 <table class="facts"><tbody>${outline.facts.map(([label, value]) => `<tr><th scope="row">${esc(label)}</th><td>${cell(value)}</td></tr>`).join('\n')}</tbody></table>
+${outline.start ? comeBack(outline.start) : ''}
 <nav class="contents" id="contents" aria-label="Contents">
 <h2>Contents</h2>
 <div>
@@ -147,7 +169,7 @@ ${outline.groups
 <h2>${s.number}. ${esc(s.title)}</h2>
 ${s.about ? `<p class="quiet">${esc(s.about)}</p>` : ''}
 ${s.blocks.map(block).join('\n')}
-<p class="top"><a href="#top">Back to top</a></p>
+<p class="top"><a href="#top">Back to top</a>${s.recordAt ? `<a class="record" href="${esc(s.recordAt)}" target="_blank" rel="noopener noreferrer">Finished? Record part ${s.number} in Orion Runbook</a>` : ''}</p>
 </section>`,
   )
   .join('\n')}

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Empty, Link, Loaded, Page, Section, State, Table, fmtDate, useApp, useLoad } from './lib.jsx';
+import { Empty, Link, Loaded, Note, Page, Section, State, Table, fmtDate, useApp, useLoad } from './lib.jsx';
 
 const Missing = ({ children }) => <span className="muted">{children}</span>;
 
@@ -57,6 +57,7 @@ export function Releases() {
               </Section>
             );
           }
+          const toRecord = all.filter((r) => r.needsRecord);
           const words = find.toLowerCase();
           const rows = all
             .filter((r) => show === 'all' || (show === 'closed') === (r.status === 'closed'))
@@ -71,38 +72,52 @@ export function Releases() {
             ['all', 'All'],
           ];
           return (
-            <Section flush>
-              <div className="toolbar">
-                <div className="tabs" role="group" aria-label="Which releases">
-                  {tabs.map(([id, label]) => (
-                    <button key={id} aria-pressed={show === id} onClick={() => setShow(id)}>
-                      {label}
-                    </button>
-                  ))}
+            <>
+              {toRecord.length > 0 && (
+                <Note title="Downloaded, and the results are not recorded yet">
+                  <ul>
+                    {toRecord.map((r) => (
+                      <li key={r.id}>
+                        <Link to={`/runbooks/${r.id}#record`}>{r.title}</Link>: {r.progress.done} of {r.progress.total}{' '}
+                        steps
+                      </li>
+                    ))}
+                  </ul>
+                </Note>
+              )}
+              <Section flush>
+                <div className="toolbar">
+                  <div className="tabs" role="group" aria-label="Which releases">
+                    {tabs.map(([id, label]) => (
+                      <button key={id} aria-pressed={show === id} onClick={() => setShow(id)}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="search"
+                    aria-label="Find a release"
+                    placeholder="Find by name, ticket, change or service"
+                    value={find}
+                    onChange={(e) => setFind(e.target.value)}
+                  />
                 </div>
-                <input
-                  type="search"
-                  aria-label="Find a release"
-                  placeholder="Find by name, ticket, change or service"
-                  value={find}
-                  onChange={(e) => setFind(e.target.value)}
-                />
-              </div>
-              <Table
-                columns={['Release', 'Status', 'PROD date', 'Change', 'Deployer', 'Steps', 'Sign-off waiting for']}
-              >
-                {rows.map((r) => (
-                  <Row key={r.id} r={r} />
-                ))}
-                {!rows.length && (
-                  <tr>
-                    <td colSpan={7} className="muted">
-                      Nothing matches.
-                    </td>
-                  </tr>
-                )}
-              </Table>
-            </Section>
+                <Table
+                  columns={['Release', 'Status', 'PROD date', 'Change', 'Deployer', 'Steps', 'Sign-off waiting for']}
+                >
+                  {rows.map((r) => (
+                    <Row key={r.id} r={r} />
+                  ))}
+                  {!rows.length && (
+                    <tr>
+                      <td colSpan={7} className="muted">
+                        Nothing matches.
+                      </td>
+                    </tr>
+                  )}
+                </Table>
+              </Section>
+            </>
           );
         }}
       </Loaded>

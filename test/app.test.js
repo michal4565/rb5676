@@ -389,6 +389,80 @@ test('many steps and deployments are finished with one click, and it can be undo
   await call('PATCH', `${u}/deployments/${prod[0].targetId}/PROD`, { status: 'none' });
 });
 
+test('says which procedures are missing, and steps can be written in the app', async () => {
+  const { draft } = (await call('POST', '/api/import', { jiraKey: 'DEMO-500', jiraEmail: 'a.b@example.com' })).body;
+  const release = { ...draft, title: 'Missing steps', database: { needed: true, notes: 'x', rollback: 'y' } };
+  const check = async () => {
+    const { body } = await call('POST', '/api/runbooks/check', release);
+    return Object.fromEntries(body.map((n) => [n.id, n]));
+  };
+  let needs = await check();
+  assert.equal(needs.database.state, 'missing');
+  assert.equal(needs.rollback.state, 'example');
+  assert.notEqual(needs.vault.state, 'missing');
+
+  let rb = (await call('POST', '/api/runbooks', release)).body;
+  const u = `/api/runbooks/${rb.id}`;
+  assert.ok(rb.gaps.some((g) => g.level === 'stop' && g.role === 'database' && g.area === 'documents'));
+
+  const write = (steps) => call('POST', '/api/documents/written', { role: 'database', steps });
+  assert.equal((await write([{ title: 'Only a title' }])).status, 400);
+  const password = 'password: Zx81Qw9!kLm2';
+  const written = await write([
+    { title: 'Run the script', where: 'PROD database', action: `Run V1.sql\n${password}`, expected: 'It says OK' },
+    { title: 'Check the table', action: 'Look for <RFP_ID>' },
+  ]);
+  assert.deepEqual([written.status, written.body.stepCount], [200, 2]);
+  const file = await fs.readFile(path.join(config.docsDir, 'Database changes - written in the app.docx'));
+  assert.ok(file.length > 1000, 'kept as a Word file');
+  assert.doesNotMatch(JSON.stringify(store.list('documents')), /Zx81Qw9/);
+  needs = await check();
+  assert.deepEqual([needs.database.state, needs.database.docs[0].written], ['ready', true]);
+
+  rb = (await call('GET', u)).body;
+  const database = rb.phases.find((p) => p.id === 'database');
+  assert.deepEqual(
+    database.steps.map((s) => s.title),
+    ['Run the script', 'Check the table'],
+    'a runbook that is being prepared takes the steps by itself',
+  );
+  assert.match(database.steps[0].where, /PROD database/);
+  assert.match(database.steps[1].action, /DEMO-500/);
+  assert.match(database.steps[0].number, /^\d+\.1$/);
+  await call('PATCH', `/api/documents/${written.body.id}`, { archived: true });
+  await fs.rm(config.docsDir, { recursive: true });
+});
+
+test('a step can be added to one runbook, and it stays when the runbook is rebuilt', async () => {
+  const { draft } = (await call('POST', '/api/import', { jiraKey: 'DEMO-500', jiraEmail: 'a.b@example.com' })).body;
+  const rb = (await call('POST', '/api/runbooks', { ...draft, title: 'Own step' })).body;
+  const u = `/api/runbooks/${rb.id}`;
+  const after = rb.phases[0].steps[0].key;
+  const body = { phaseId: 'pre', after, title: 'Call the team', action: 'Line 1\n2 < 3' };
+  await call('POST', `${u}/own-steps`, body);
+  let v = (await call('PUT', `${u}/release`, rb.release)).body;
+  const own = v.phases[0].steps[1];
+  assert.deepEqual([own.title, own.action], ['Call the team', 'Line 1<br>2 &lt; 3']);
+  assert.equal((await call('DELETE', `${u}/own-steps/${encodeURIComponent(after)}`)).status, 400);
+  v = (await call('DELETE', `${u}/own-steps/${encodeURIComponent(own.key)}`)).body;
+  assert.ok(!v.phases[0].steps.some((s) => s.own));
+});
+
+test('a downloaded runbook leads back to the app, and the app asks for the results', async () => {
+  const { draft } = (await call('POST', '/api/import', { jiraKey: 'DEMO-500', jiraEmail: 'a.b@example.com' })).body;
+  const rb = (await call('POST', '/api/runbooks', { ...draft, title: 'Taken along' })).body;
+  const u = `/api/runbooks/${rb.id}`;
+  assert.equal(rb.needsRecord, false);
+  const html = (await call('GET', `${u}/export.html`)).body.toString();
+  const home = `${base}/runbooks/${rb.id}`;
+  assert.ok(html.includes(`${home}#record`), 'the box at the top');
+  const { key, number } = rb.phases[0].steps[0];
+  assert.ok(html.includes(`${home}?part=pre&amp;step=${encodeURIComponent(key)}`), 'a link at every open step');
+  assert.ok(html.includes(`<h4>${number} `), 'the same number as in the app');
+  const v = (await call('GET', u)).body;
+  assert.deepEqual([v.needsRecord, v.downloaded.format, v.downloaded.by], [true, 'HTML', 'Pat']);
+});
+
 test('blocks requests from other websites', async () => {
   assert.equal((await fetch(`${base}/api/runbooks`, { method: 'POST' })).status, 403);
   assert.equal((await call('GET', '/api/assets/..%2f..%2fx')).status, 404);

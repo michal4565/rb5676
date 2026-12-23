@@ -23,7 +23,8 @@ import { who } from '../auth/routes.js';
 import { timeZoneOrEmpty } from '../time.js';
 import { redact } from '../redact.js';
 import { cleanRelease } from '../runbook/release.js';
-import { generate } from '../runbook/generate.js';
+import { generate, ownStep } from '../runbook/generate.js';
+import { neededProcedures } from '../runbook/needs.js';
 import { finishMany, undoFinish } from '../runbook/finish.js';
 import { rebuild } from '../runbook/refresh.js';
 import { countedSteps } from '../runbook/view.js';
@@ -93,6 +94,13 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
         .map((rb) => view.row(rb))
         .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)),
     );
+  });
+
+  /** For the release form: which procedures this release needs, and which of them are missing. */
+  api.post('/runbooks/check', (req, res) => {
+    const { targets, database } = req.body || {};
+    const release = cleanRelease({ title: 'Check', targets, database }, catalog());
+    res.json(neededProcedures(release, store.list('documents')));
   });
 
   let creating = Promise.resolve(); // one at a time, so two runbooks never get the same number
@@ -199,6 +207,31 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
       step.by = by;
       step.at = now();
       log(rb, by, `${step.id} ${step.title}: ${STEP_STATUS[step.status]}${step.comment ? `. ${step.comment}` : ''}`);
+    }),
+  );
+
+  /** A step that somebody adds to this runbook only, also during the deployment. */
+  api.post(
+    '/runbooks/:id/own-steps',
+    change((rb, body, by) => {
+      const phase = rb.phases.find((p) => p.id === body.phaseId) || fail(404, 'This part was not found.');
+      const title = safe(body.title, 200) || fail(400, 'Give the step a title.');
+      const step = ownStep(rb, phase, {
+        after: str(body.after, 300),
+        title,
+        action: safe(body.action),
+        expected: safe(body.expected),
+      });
+      log(rb, by, `Added the step ${step.id} ${title} to ${phase.title}`);
+    }),
+  );
+  api.delete(
+    '/runbooks/:id/own-steps/:key',
+    change((rb, body, by, req) => {
+      const step = findStep(rb, req.params.key);
+      if (!step.own) fail(400, 'Only a step that was added here can be removed.');
+      for (const phase of rb.phases) phase.steps = phase.steps.filter((s) => s !== step);
+      log(rb, by, `Removed the added step ${step.id} ${step.title}`);
     }),
   );
 
@@ -317,9 +350,18 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
   const PICTURE = /\/api\/assets\/([0-9a-f]{40})/g;
   /** The runbook in reading order, and the pictures it needs. */
   async function readyToWrite(req, format) {
+    const stored = load(req.params.id);
+    // Remembered, so the app can ask for the results afterwards.
+    if (!stored.closure)
+      await store.update('runbooks', stored.id, (current) => {
+        current.downloaded = { format, by: req.user?.name || 'Somebody', at: now() };
+      });
     const rb = view.full(load(req.params.id));
     activity.recordView(req.user, `Downloaded ${rb.number} as ${format}`, `/runbooks/${rb.id}`);
-    const outline = outlineOf(rb, { jiraBase: config.jira.base });
+    const outline = outlineOf(rb, {
+      jiraBase: config.jira.base,
+      appUrl: config.appUrl || `${req.protocol}://${req.get('host')}`,
+    });
     const steps = outline.groups.flatMap((g) => g.sections.flatMap((s) => s.blocks)).filter((b) => b.type === 'step');
     const ids = steps.flatMap((s) => [
       ...s.parts.flatMap(([, html]) => [...html.matchAll(PICTURE)].map((m) => m[1])),

@@ -34,14 +34,31 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
    **Jira e-mail** is filled in as first.last@`RUNBOOK_EMAIL_DOMAIN` for the person who signed in. Change it if Jira does not accept it: it must belong to the person who made the token. The one that works is kept for everybody.
 
    The page number is in Confluence under the menu "...", Page Information: the number after `pageId=`.
-2. Check what was found. Add variable names, build numbers and anything missing.
-3. **Build the runbook**, then fix what "Fix before PROD" lists.
-4. Work through the steps. Record each deployment in the table on the Overview.
-5. Developers and platform engineers add updates. Then sign off and close it.
+2. Answer the questions. The app fills in what it found in Jira and Confluence.
+   - **What is deployed**: the services and RHDH, in order.
+   - **Vault, configuration, database**: yes or no for each. With yes, the app shows the steps it has. If there are none, or the document has a mistake, a red box says so: upload the Word file there, or write the steps.
+   - **Change number, window, people**: also the downtime and the time zone.
+   - **Check and create**: everything on one page, with what is still missing at the top.
+3. Do the deployment in one of the two ways below. "Fix before PROD" lists what is still wrong, with a button to the place where you fix it.
+4. Developers and platform engineers add updates. Then sign off and close it.
+
+## Two ways to work
+
+**In the app, step by step.** Choose **Start**. You see one step at a time and click **Done, next step**, **It failed** or **Skip it**. After each deployment the app asks how it went. You can stop at any time and go on later. **Add a step after this** puts in a step of your own; it stays when the runbook is built again, and it is in the downloaded file too.
+
+**With a file.** Download Word, PDF or HTML and follow it, on the screen or on paper. Each step has boxes to tick and the link **Record it in the app**, which opens that same step. When you are done, come back and record the results: the numbers in the app are the same as in the file. The app reminds you until the results are recorded.
+
+The links use the address from which the file was downloaded. When the app runs on a server, set `RUNBOOK_APP_URL` in `.env`. A link with `localhost` only works on the computer that runs the app.
+
+## The microphone
+
+Text boxes have a microphone button: click, speak, click again. The words appear in the box, and you can still change them. It works in Chrome and Edge, on `localhost` or over HTTPS.
+
+The browser turns the speech into text. Unless it can do that on the computer itself, Chrome sends the sound to Google and Edge sends it to Microsoft. If your company does not allow that, set `RUNBOOK_SPEECH=off` in `.env`, and the buttons are gone. Never say a password or a token.
 
 ## Finish with few clicks
 
-The top of every runbook has **Quick finish**, with one line for each stage: checks, DEV, UAT, go or no-go, PROD, COB, and the checks after the deployment.
+The Overview of every runbook has **Quick finish**, with one line for each stage: checks, DEV, UAT, go or no-go, PROD, COB, and the checks after the deployment.
 
 - **All done** or **All successful** finishes the whole stage. It marks the steps and records the result of each service.
 - Open a stage to finish one service, or tick several and choose **Finish selected**. **Finish everything** does all stages.
@@ -56,19 +73,20 @@ A failed step or deployment is never changed by these buttons. PROD and COB ask 
 
 ## The finished runbook as a file
 
-Open a runbook and choose **Download Word**, **Save as PDF** or **Download HTML**. All three have the same content:
+Open a runbook and choose **Word**, **PDF** or **HTML** under **Take the runbook with you**. All three have the same content:
 
 1. Change number, type of deployment, builds, main and secondary deployer, dates.
 2. Contents. It says yes or no for Vault, configuration and database, with a link to the steps. Every line is a link, and every section ends with **Back to top**.
 3. What is being deployed, and whether Vault, configuration or the database changes.
 4. The steps in order: before the window, during it, testing after it, and rollback.
-5. Sign-offs, and at the very end every Jira ticket with its link.
+5. Where to record the results in the app.
+6. Sign-offs, and at the very end every Jira ticket with its link.
 
 Every finished step shows its result, who signed it off and when, in the time zone of the runbook. Choose the **Time zone** under Release details. A new runbook starts with the zone of your computer.
 
 Jira tickets are links when `JIRA_BASE` is set. Lightspeed, Harness and ServiceNow are links when `RUNBOOK_LIGHTSPEED_URL`, `RUNBOOK_HARNESS_URL` and `RUNBOOK_SERVICENOW_URL` are set in `.env`.
 
-**Save as PDF** opens the print window of the browser: choose "Save as PDF" as the printer. The names of your Word procedures and the list of missing things are only in the app, not in the file.
+**PDF** opens the print window of the browser: choose "Save as PDF" as the printer. The names of your Word procedures and the list of missing things are only in the app, not in the file.
 
 Changed a document? Open the runbook and choose **Use the new text**. Changed the ticket? Open **Edit release** and save. Finished steps stay finished.
 

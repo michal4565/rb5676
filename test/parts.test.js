@@ -11,6 +11,7 @@ import { pageFromText, pageRef, readPage, normDates, sliceByText } from '../serv
 import { emailFromName } from '../server/sources/jira-email.js';
 import { normaliseIssue } from '../server/sources/jira.js';
 import { dashboardOf, lastMonths } from '../server/routes/dashboard.js';
+import { neededProcedures } from '../server/runbook/needs.js';
 import { outlineOf } from '../server/runbook/outline.js';
 import { linker } from '../server/runbook/links.js';
 import { dateText, dayIn, momentText, timeZoneOrEmpty, windowText } from '../server/time.js';
@@ -450,4 +451,21 @@ test('reads every line of the release ticket (RFP)', () => {
   ])
     assert.match(warnings, re);
   assert.doesNotMatch(JSON.stringify(d), /C12345B-400/, 'the parent epic is not a change');
+});
+
+test('tells a mistake in a shared document once, and never calls that document ready', () => {
+  const step = (topic) => ({ title: topic, topic, scope: 'service' });
+  const doc = {
+    id: 'd1',
+    name: 'Config-Update.docx',
+    role: 'config-update',
+    html: '<p>X-Vault-Token v1/kv "data": [ ]</p>',
+    steps: [step('secret'), step('config')],
+  };
+  const target = { name: 'Orion Services', kind: 'service', flags: { secret: true, config: true } };
+  const needs = neededProcedures({ targets: [target] }, [doc]);
+  const [vault, config] = ['vault', 'config.service'].map((id) => needs.find((n) => n.id === id));
+  assert.equal(vault.sameMistakeAs, undefined);
+  assert.equal(config.sameMistakeAs, 'Vault secrets');
+  assert.ok(config.problems.some((p) => p.level === 'stop'));
 });

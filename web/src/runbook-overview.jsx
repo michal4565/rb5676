@@ -16,12 +16,20 @@ import {
 } from './lib.jsx';
 import { TimeZoneSelect } from './time-zone.jsx';
 import { QuickFinish } from './quick-finish.jsx';
+import { StartPanel } from './start-panel.jsx';
+import { Speak } from './speak.jsx';
 
 const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
 const TYPE = { planned: 'Planned release', hotfix: 'Hotfix', maintenance: 'Maintenance' };
 
-export function Overview({ rb, act, closed, editable, open }) {
+export function Overview({ rb, act, closed, editable, open, reload }) {
   const r = rb.release;
+  const mustFix = rb.gaps.some((g) => g.level === 'stop');
+  const gaps = !closed && rb.gaps.length > 0 && <Gaps gaps={rb.gaps} id={rb.id} editable={editable} />;
+  // A link in the downloaded file ends in #record.
+  useEffect(() => {
+    if (location.hash === '#record') document.getElementById('record')?.scrollIntoView({ block: 'start' });
+  }, []);
   return (
     <div className="stack">
       {closed && (
@@ -36,8 +44,10 @@ export function Overview({ rb, act, closed, editable, open }) {
           {rb.closure.exceptions && <p className="small">Accepted when closing: {rb.closure.exceptions}</p>}
         </Note>
       )}
+      {mustFix && gaps}
+      {editable && <StartPanel rb={rb} reload={reload} />}
       {editable && <QuickFinish rb={rb} act={act} open={open} />}
-      {!closed && rb.gaps.length > 0 && <Gaps gaps={rb.gaps} />}
+      {!mustFix && gaps}
       <Deployments rb={rb} act={act} editable={editable} />
       <Details rb={rb} act={act} editable={editable} />
       {r.items.length > 0 && (
@@ -92,17 +102,49 @@ export function Overview({ rb, act, closed, editable, open }) {
   );
 }
 
-function Gaps({ gaps }) {
+/** Where a problem is fixed: the address, and the words on the button. */
+function fixOf(gap, id) {
+  const places = {
+    what: [`/runbooks/${id}/edit?step=what`, 'Fix this'],
+    changes: [`/runbooks/${id}/edit?step=changes`, 'Fix this'],
+    details: [`/runbooks/${id}/edit?step=details`, 'Fill this in'],
+    documents: [`/documents?for=${gap.role || ''}`, gap.role ? 'Add the document' : 'Open the procedures'],
+    problems: ['/documents#problems', 'See how to fix it'],
+    settings: ['/settings', 'Open the settings'],
+    history: ['/history', 'Add the last good build'],
+  };
+  return places[gap.area];
+}
+
+const Gap = ({ gap, id, editable }) => {
+  const fix = editable && fixOf(gap, id);
+  return (
+    <li>
+      <State kind={gap.level === 'stop' ? 'bad' : 'warn'}>{gap.text}</State>
+      {fix && (
+        <Link className="btn small-btn" to={fix[0]}>
+          {fix[1]}
+        </Link>
+      )}
+    </li>
+  );
+};
+
+function Gaps({ gaps, id, editable }) {
   const mustFix = gaps.filter((g) => g.level === 'stop');
   const check = gaps.filter((g) => g.level !== 'stop');
   return (
-    <Section title={mustFix.length ? `Fix before PROD: ${mustFix.length}` : 'Check before PROD'}>
+    <Section
+      className={`section ${mustFix.length ? 'alarm' : ''}`}
+      title={mustFix.length ? `Fix before PROD: ${mustFix.length}` : 'Check before PROD'}
+      about={
+        mustFix.length ? 'The runbook is not complete yet. Each button takes you to the place where you fix it.' : ''
+      }
+    >
       {mustFix.length > 0 && (
         <ul className="gaps">
           {mustFix.map((g) => (
-            <li key={g.text}>
-              <State kind="bad">{g.text}</State>
-            </li>
+            <Gap key={g.text} gap={g} id={id} editable={editable} />
           ))}
         </ul>
       )}
@@ -111,9 +153,7 @@ function Gaps({ gaps }) {
           <summary>Also check ({check.length})</summary>
           <ul className="gaps">
             {check.map((g) => (
-              <li key={g.text}>
-                <State kind="warn">{g.text}</State>
-              </li>
+              <Gap key={g.text} gap={g} id={id} editable={editable} />
             ))}
           </ul>
         </details>
@@ -281,7 +321,9 @@ function Deployment({ timeZone, target, env, result, act, editable }) {
               <input name="build" defaultValue={result.build || target.build} />
             </Field>
             <Field label="Issues or notes">
-              <textarea name="note" defaultValue={result.note} />
+              <Speak>
+                <textarea name="note" defaultValue={result.note} />
+              </Speak>
             </Field>
             <div className="row">
               <button className="primary">Save</button>

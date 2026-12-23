@@ -1,5 +1,5 @@
 // The procedures. People bring Word files; one row for each kind of procedure shows which file is used.
-import { useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { RefreshCw, Upload } from 'lucide-react';
 import {
   Html,
@@ -15,27 +15,9 @@ import {
   fmtTime,
   useApp,
   useLoad,
+  useUrl,
 } from './lib.jsx';
-
-const WORD = '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-
-/** A button that opens the file chooser for Word files. */
-function ChooseWord({ label, onFiles, multiple, primary, disabled }) {
-  const input = useRef();
-  const pick = (e) => {
-    const files = [...e.target.files];
-    e.target.value = ''; // so the same file can be chosen again
-    if (files.length) onFiles(files);
-  };
-  return (
-    <>
-      <input ref={input} type="file" hidden multiple={multiple} accept={WORD} onChange={pick} />
-      <button className={primary ? 'primary' : ''} disabled={disabled} onClick={() => input.current.click()}>
-        {label}
-      </button>
-    </>
-  );
-}
+import { ChooseWord, WriteSteps } from './procedures.jsx';
 
 function DropArea({ onFiles, busy }) {
   const [over, setOver] = useState(false);
@@ -88,6 +70,20 @@ export function Documents() {
   const [busy, setBusy] = useState(false);
 
   const [fixed, setFixed] = useState([]);
+  const [writing, setWriting] = useState(null); // { role, docId }
+  // A button such as "Add the document" opens this page at the right row.
+  const wanted = useUrl().searchParams.get('for');
+  const isLoaded = !!state.data;
+  useEffect(() => {
+    if (!isLoaded) return;
+    const place = wanted ? document.querySelector('tr.wanted') : document.getElementById(location.hash.slice(1));
+    place?.scrollIntoView({ block: 'center' });
+  }, [isLoaded, wanted]);
+  const writeButton = (role, docId) => (
+    <button className="plain" disabled={busy} onClick={() => setWriting({ role, docId })}>
+      {docId ? 'Change the steps' : 'Write the steps'}
+    </button>
+  );
 
   /** Shows the newest problems, and says which of the earlier ones are gone. */
   const showNewest = (next) => {
@@ -124,7 +120,7 @@ export function Documents() {
   };
 
   const documentRow = (role, label, doc) => (
-    <tr key={doc.id}>
+    <tr key={doc.id} className={role === wanted ? 'wanted' : ''}>
       <td>
         {doc.starter || !canEdit ? (
           label
@@ -172,6 +168,7 @@ export function Documents() {
                 Stop using
               </button>
             )}
+            {(doc.starter || doc.written) && writeButton(role, doc.written && doc.id)}
             <ChooseWord
               label={doc.starter ? 'Upload Word file' : 'Replace'}
               disabled={busy}
@@ -184,10 +181,10 @@ export function Documents() {
   );
   const emptyRow = (role, label) =>
     role !== 'reference' && (
-      <tr key={role}>
+      <tr key={role} className={role === wanted ? 'wanted' : ''}>
         <td>{label}</td>
         <td>
-          <span className="muted">No document</span>
+          <State kind={role === wanted ? 'bad' : 'none'}>No document</State>
         </td>
         <td />
         <td />
@@ -195,7 +192,13 @@ export function Documents() {
         <td>
           {canEdit && (
             <div className="row right">
-              <ChooseWord label="Upload Word file" disabled={busy} onFiles={(files) => upload(files, { role })} />
+              {writeButton(role)}
+              <ChooseWord
+                label="Upload Word file"
+                primary={role === wanted}
+                disabled={busy}
+                onFiles={(files) => upload(files, { role })}
+              />
             </div>
           )}
         </td>
@@ -218,6 +221,23 @@ export function Documents() {
             ))}
           </ul>
         </Note>
+      )}
+      {wanted && status.roles[wanted] && (
+        <Note kind="warn" title={`Needed: ${status.roles[wanted]}`}>
+          Upload your Word file in the marked row, or write the steps there. A runbook that is still being prepared
+          takes them over by itself.{' '}
+          <a href="/" onClick={(e) => (e.preventDefault(), history.back())}>
+            Go back to the runbook
+          </a>
+        </Note>
+      )}
+      {writing && (
+        <WriteSteps
+          {...writing}
+          title={status.roles[writing.role]}
+          onClose={() => setWriting(null)}
+          onSaved={state.reload}
+        />
       )}
       <Loaded state={state}>
         {({ documents, problems, checkedAt }) => (
@@ -250,6 +270,7 @@ function Problems({ problems, fixed, checkedAt, busy, canEdit, onCheck, onUpload
   const mustFix = problems.filter((p) => p.level === 'stop').length;
   return (
     <Section
+      id="problems"
       title={problems.length ? `Problems in your documents (${problems.length})` : 'No problems in your documents'}
       about={`${mustFix ? `${mustFix} must be fixed. ` : ''}Last checked ${fmtTime(checkedAt)}.`}
       actions={

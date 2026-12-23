@@ -12,6 +12,14 @@ The runbook is built from your own Word files. You do not convert anything.
 
 A file with the same name becomes the next version. To use a file with a new name, click **Replace** in its row.
 
+## No Word file? Write the steps in the app
+
+Choose **Write the steps** on the Procedures page, or **Write the steps here** in the questions of a release. For each step, type what to do. Where, what you should see, and what to do if it goes wrong are optional. The microphone types what you say.
+
+The steps are saved as a normal Word file in the `documents` folder, for example `Database changes - written in the app.docx`. Later you can choose **Change the steps** in the app, or open the file in Word. Never type a password or a token.
+
+A step that is needed for one release only does not belong here: use **Add a step** inside that runbook.
+
 ## Fix a problem
 
 Under the table, **Problems in your documents** lists what is wrong and how to fix it. "Must fix" can break something in PROD. "Check" is advice.

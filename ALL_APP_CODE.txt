@@ -61,6 +61,14 @@ RUNBOOK_LIGHTSPEED_URL=
 RUNBOOK_HARNESS_URL=
 RUNBOOK_SERVICENOW_URL=
 
+# --- The address people open in the browser. Downloaded runbooks link back to it.
+# Needed when the app runs on a server. Empty: the address from which the file was downloaded.
+RUNBOOK_APP_URL=
+
+# --- The microphone buttons. The browser turns speech into text. Some browsers send the sound to their maker for this
+# (Chrome to Google, Edge to Microsoft). Use off when your company does not allow that.
+# RUNBOOK_SPEECH=off
+
 # --- Postgres. Leave it out to use local files only.
 # DATABASE_URL=postgresql://runbook:PASSWORD@localhost:5432/runbook
 
@@ -139,14 +147,14 @@ A saved runbook holds a copy of its steps, so a later change to a document does 
 | `server/config.js` | Every setting from `.env` |
 | `server/auth/` | Sign-in (LDAP), sessions, levels |
 | `server/routes/` | The addresses the browser calls, one file for each subject |
-| `server/documents/` | Word file to steps |
+| `server/documents/` | Word file to steps. `write.js` goes the other way: steps typed in the app become a Word file |
 | `server/sources/` | Reading Jira and Confluence |
-| `server/runbook/` | Making, checking, showing and exporting a runbook. `outline.js` decides the content and order of the finished file; `export-word.js` and `export-html.js` only draw it. `finish.js` is Quick finish and its undo, `links.js` makes tickets and tools clickable, `refresh.js` takes over changed Word documents |
+| `server/runbook/` | Making, checking, showing and exporting a runbook. `outline.js` decides the content and order of the finished file; `export-word.js` and `export-html.js` only draw it. `finish.js` is Quick finish and its undo, `links.js` makes tickets and tools clickable, `refresh.js` takes over changed Word documents, `needs.js` says which procedures a release needs and which are missing |
 | `server/store/` | Saving: memory, local files, Postgres |
 | `server/catalog.js` | The first list of services, and the default settings |
 | `server/activity.js` | The record of who used the app and what they did, for the Usage page |
 | `server/redact.js` | Removes passwords and tokens from text |
-| `web/src/` | The screens (React), one file for each screen. Shared parts are in `lib.jsx` |
+| `web/src/` | The screens (React), one file for each screen. Shared parts are in `lib.jsx`. `release-form.jsx` holds the questions of a release (`release-steps.jsx` and `release-target.jsx` are its pages, `procedures.jsx` the box for one procedure), `start-panel.jsx` the two ways to work, `follow.jsx` one step at a time, `speak.jsx` the microphone |
 | `starter-documents/` | Built-in examples, used until a real document is uploaded |
 | `test/` | Tests, and `demo.js` with made-up data |
 
@@ -160,6 +168,7 @@ A saved runbook holds a copy of its steps, so a later change to a document does 
 6. Settings of the app start with `RUNBOOK_`.
 7. A new action that changes something also calls `activity.record(...)`, without secret values.
 8. Only free, open source libraries.
+9. The numbers of parts and steps are the same in the app and in a downloaded file. Both come from `outline.js`.
 
 ## Style
 
@@ -239,14 +248,31 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
    **Jira e-mail** is filled in as first.last@`RUNBOOK_EMAIL_DOMAIN` for the person who signed in. Change it if Jira does not accept it: it must belong to the person who made the token. The one that works is kept for everybody.
 
    The page number is in Confluence under the menu "...", Page Information: the number after `pageId=`.
-2. Check what was found. Add variable names, build numbers and anything missing.
-3. **Build the runbook**, then fix what "Fix before PROD" lists.
-4. Work through the steps. Record each deployment in the table on the Overview.
-5. Developers and platform engineers add updates. Then sign off and close it.
+2. Answer the questions. The app fills in what it found in Jira and Confluence.
+   - **What is deployed**: the services and RHDH, in order.
+   - **Vault, configuration, database**: yes or no for each. With yes, the app shows the steps it has. If there are none, or the document has a mistake, a red box says so: upload the Word file there, or write the steps.
+   - **Change number, window, people**: also the downtime and the time zone.
+   - **Check and create**: everything on one page, with what is still missing at the top.
+3. Do the deployment in one of the two ways below. "Fix before PROD" lists what is still wrong, with a button to the place where you fix it.
+4. Developers and platform engineers add updates. Then sign off and close it.
+
+## Two ways to work
+
+**In the app, step by step.** Choose **Start**. You see one step at a time and click **Done, next step**, **It failed** or **Skip it**. After each deployment the app asks how it went. You can stop at any time and go on later. **Add a step after this** puts in a step of your own; it stays when the runbook is built again, and it is in the downloaded file too.
+
+**With a file.** Download Word, PDF or HTML and follow it, on the screen or on paper. Each step has boxes to tick and the link **Record it in the app**, which opens that same step. When you are done, come back and record the results: the numbers in the app are the same as in the file. The app reminds you until the results are recorded.
+
+The links use the address from which the file was downloaded. When the app runs on a server, set `RUNBOOK_APP_URL` in `.env`. A link with `localhost` only works on the computer that runs the app.
+
+## The microphone
+
+Text boxes have a microphone button: click, speak, click again. The words appear in the box, and you can still change them. It works in Chrome and Edge, on `localhost` or over HTTPS.
+
+The browser turns the speech into text. Unless it can do that on the computer itself, Chrome sends the sound to Google and Edge sends it to Microsoft. If your company does not allow that, set `RUNBOOK_SPEECH=off` in `.env`, and the buttons are gone. Never say a password or a token.
 
 ## Finish with few clicks
 
-The top of every runbook has **Quick finish**, with one line for each stage: checks, DEV, UAT, go or no-go, PROD, COB, and the checks after the deployment.
+The Overview of every runbook has **Quick finish**, with one line for each stage: checks, DEV, UAT, go or no-go, PROD, COB, and the checks after the deployment.
 
 - **All done** or **All successful** finishes the whole stage. It marks the steps and records the result of each service.
 - Open a stage to finish one service, or tick several and choose **Finish selected**. **Finish everything** does all stages.
@@ -261,19 +287,20 @@ A failed step or deployment is never changed by these buttons. PROD and COB ask 
 
 ## The finished runbook as a file
 
-Open a runbook and choose **Download Word**, **Save as PDF** or **Download HTML**. All three have the same content:
+Open a runbook and choose **Word**, **PDF** or **HTML** under **Take the runbook with you**. All three have the same content:
 
 1. Change number, type of deployment, builds, main and secondary deployer, dates.
 2. Contents. It says yes or no for Vault, configuration and database, with a link to the steps. Every line is a link, and every section ends with **Back to top**.
 3. What is being deployed, and whether Vault, configuration or the database changes.
 4. The steps in order: before the window, during it, testing after it, and rollback.
-5. Sign-offs, and at the very end every Jira ticket with its link.
+5. Where to record the results in the app.
+6. Sign-offs, and at the very end every Jira ticket with its link.
 
 Every finished step shows its result, who signed it off and when, in the time zone of the runbook. Choose the **Time zone** under Release details. A new runbook starts with the zone of your computer.
 
 Jira tickets are links when `JIRA_BASE` is set. Lightspeed, Harness and ServiceNow are links when `RUNBOOK_LIGHTSPEED_URL`, `RUNBOOK_HARNESS_URL` and `RUNBOOK_SERVICENOW_URL` are set in `.env`.
 
-**Save as PDF** opens the print window of the browser: choose "Save as PDF" as the printer. The names of your Word procedures and the list of missing things are only in the app, not in the file.
+**PDF** opens the print window of the browser: choose "Save as PDF" as the printer. The names of your Word procedures and the list of missing things are only in the app, not in the file.
 
 Changed a document? Open the runbook and choose **Use the new text**. Changed the ticket? Open **Edit release** and save. Finished steps stay finished.
 
@@ -482,6 +509,14 @@ The runbook is built from your own Word files. You do not convert anything.
 5. Click a document name to see the steps that were found.
 
 A file with the same name becomes the next version. To use a file with a new name, click **Replace** in its row.
+
+## No Word file? Write the steps in the app
+
+Choose **Write the steps** on the Procedures page, or **Write the steps here** in the questions of a release. For each step, type what to do. Where, what you should see, and what to do if it goes wrong are optional. The microphone types what you say.
+
+The steps are saved as a normal Word file in the `documents` folder, for example `Database changes - written in the app.docx`. Later you can choose **Change the steps** in the app, or open the file in Word. Never type a password or a token.
+
+A step that is needed for one release only does not belong here: use **Add a step** inside that runbook.
 
 ## Fix a problem
 
@@ -4613,6 +4648,9 @@ export function loadConfig(env = process.env) {
     host: env.HOST || '127.0.0.1',
     dataDir: absolute(env.RUNBOOK_DATA_DIR || 'data'),
     docsDir: absolute(env.RUNBOOK_DOCS_DIR || 'documents'),
+    // The address people open. Used for the links in downloaded files. Empty: the address of the download.
+    appUrl: link(env.RUNBOOK_APP_URL).replace(/\/+$/, ''),
+    speech: !/^(0|false|no|off)$/i.test(env.RUNBOOK_SPEECH || ''), // the microphone buttons
     docsEvery: 5000, // milliseconds between two looks at that folder
     starterDir: absolute('starter-documents'),
     databaseUrl: env.DATABASE_URL || '',
@@ -5146,6 +5184,73 @@ export async function toHtml(name, buffer, saveImage, onLostPicture = () => {}) 
   return clean(html.replace(/<\/code><code>/g, ''));
 }
 
+/server/documents/write.js
+// Steps typed in the app become a Word file in the documents folder. From then on it is a procedure like
+// any other: it can be opened and changed in Word, and the app reads it again.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
+import { fail, list, str } from '../helpers.js';
+import { redact } from '../redact.js';
+import { importDocument } from './import.js';
+import { ROLES } from './roles.js';
+
+const FIELDS = [
+  ['where', 'Where'],
+  ['action', 'Do'],
+  ['expected', 'Expected'],
+  ['ifNot', 'If not'],
+];
+const safe = (value, max) => redact(str(value, max)).text;
+
+export function cleanSteps(sent) {
+  const steps = list(sent)
+    .slice(0, 60)
+    .map((s) => ({
+      title: safe(s.title, 200).replace(/\s+/g, ' '),
+      ...Object.fromEntries(FIELDS.map(([key]) => [key, safe(s[key], 4000)])),
+    }))
+    .filter((s) => Object.values(s).some(Boolean));
+  if (!steps.length) fail(400, 'Write at least one step.');
+  steps.forEach((s, i) => {
+    if (!s.title) fail(400, `Give step ${i + 1} a title.`);
+    if (!s.action) fail(400, `Write what to do in step ${i + 1}.`);
+  });
+  return steps;
+}
+
+const lines = (text) => text.split('\n').map((line, i) => new TextRun({ text: line, break: i ? 1 : 0 }));
+
+function toWordFile(title, steps) {
+  const children = [new Paragraph({ text: title, heading: HeadingLevel.HEADING_1 })];
+  steps.forEach((s, i) => {
+    const id = `OWN-${String(i + 1).padStart(2, '0')}`;
+    children.push(new Paragraph({ text: `STEP ${id} — ${s.title}`, heading: HeadingLevel.HEADING_3 }));
+    for (const [key, label] of FIELDS)
+      if (s[key])
+        children.push(
+          new Paragraph({
+            bullet: { level: 0 },
+            children: [new TextRun({ text: `${label}: `, bold: true }), ...lines(s[key])],
+          }),
+        );
+  });
+  return Packer.toBuffer(new Document({ creator: 'Orion Runbook', title, sections: [{ children }] }));
+}
+
+export async function writeProcedure(store, config, { role, steps: sent, by }) {
+  const steps = cleanSteps(sent);
+  const name = `${ROLES[role]} - written in the app.docx`;
+  const buffer = await toWordFile(ROLES[role], steps);
+  const { doc } = await importDocument(store, { name, buffer, role, by });
+  await fs.mkdir(config.docsDir, { recursive: true });
+  await fs.writeFile(path.join(config.docsDir, name), buffer);
+  // Kept, so the steps can be changed in the app too. A change made in Word takes over from this.
+  return store.update('documents', doc.id, (d) => {
+    d.written = steps;
+  });
+}
+
 /server/helpers.js
 // Small functions and fixed lists that many files use.
 
@@ -5533,6 +5638,7 @@ import { checkDocs } from '../documents/checks.js';
 import { importDocument } from '../documents/import.js';
 import { ROLES } from '../documents/roles.js';
 import { loadDocumentsFolder } from '../documents/folder.js';
+import { writeProcedure } from '../documents/write.js';
 import { who } from '../auth/routes.js';
 
 const MB = 1024 * 1024;
@@ -5607,6 +5713,16 @@ export function addDocumentRoutes(api, { store, config, activity, documentsChang
     }
     await documentsChanged();
     res.json(results);
+  });
+
+  /** Steps typed in the app. They are kept as a Word file. */
+  api.post('/documents/written', async (req, res) => {
+    const by = who(req);
+    const role = oneOf(req.body.role, Object.keys(ROLES), 'document type');
+    const doc = await writeProcedure(store, config, { role, steps: req.body.steps, by });
+    activity.record(req.user, 'procedure', `Wrote the steps for ${ROLES[role]}`, `/documents/${doc.id}`);
+    await documentsChanged();
+    res.json(brief(doc));
   });
 
   api.patch('/documents/:id', async (req, res) => {
@@ -5835,7 +5951,8 @@ import { who } from '../auth/routes.js';
 import { timeZoneOrEmpty } from '../time.js';
 import { redact } from '../redact.js';
 import { cleanRelease } from '../runbook/release.js';
-import { generate } from '../runbook/generate.js';
+import { generate, ownStep } from '../runbook/generate.js';
+import { neededProcedures } from '../runbook/needs.js';
 import { finishMany, undoFinish } from '../runbook/finish.js';
 import { rebuild } from '../runbook/refresh.js';
 import { countedSteps } from '../runbook/view.js';
@@ -5905,6 +6022,13 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
         .map((rb) => view.row(rb))
         .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)),
     );
+  });
+
+  /** For the release form: which procedures this release needs, and which of them are missing. */
+  api.post('/runbooks/check', (req, res) => {
+    const { targets, database } = req.body || {};
+    const release = cleanRelease({ title: 'Check', targets, database }, catalog());
+    res.json(neededProcedures(release, store.list('documents')));
   });
 
   let creating = Promise.resolve(); // one at a time, so two runbooks never get the same number
@@ -6011,6 +6135,31 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
       step.by = by;
       step.at = now();
       log(rb, by, `${step.id} ${step.title}: ${STEP_STATUS[step.status]}${step.comment ? `. ${step.comment}` : ''}`);
+    }),
+  );
+
+  /** A step that somebody adds to this runbook only, also during the deployment. */
+  api.post(
+    '/runbooks/:id/own-steps',
+    change((rb, body, by) => {
+      const phase = rb.phases.find((p) => p.id === body.phaseId) || fail(404, 'This part was not found.');
+      const title = safe(body.title, 200) || fail(400, 'Give the step a title.');
+      const step = ownStep(rb, phase, {
+        after: str(body.after, 300),
+        title,
+        action: safe(body.action),
+        expected: safe(body.expected),
+      });
+      log(rb, by, `Added the step ${step.id} ${title} to ${phase.title}`);
+    }),
+  );
+  api.delete(
+    '/runbooks/:id/own-steps/:key',
+    change((rb, body, by, req) => {
+      const step = findStep(rb, req.params.key);
+      if (!step.own) fail(400, 'Only a step that was added here can be removed.');
+      for (const phase of rb.phases) phase.steps = phase.steps.filter((s) => s !== step);
+      log(rb, by, `Removed the added step ${step.id} ${step.title}`);
     }),
   );
 
@@ -6129,9 +6278,18 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
   const PICTURE = /\/api\/assets\/([0-9a-f]{40})/g;
   /** The runbook in reading order, and the pictures it needs. */
   async function readyToWrite(req, format) {
+    const stored = load(req.params.id);
+    // Remembered, so the app can ask for the results afterwards.
+    if (!stored.closure)
+      await store.update('runbooks', stored.id, (current) => {
+        current.downloaded = { format, by: req.user?.name || 'Somebody', at: now() };
+      });
     const rb = view.full(load(req.params.id));
     activity.recordView(req.user, `Downloaded ${rb.number} as ${format}`, `/runbooks/${rb.id}`);
-    const outline = outlineOf(rb, { jiraBase: config.jira.base });
+    const outline = outlineOf(rb, {
+      jiraBase: config.jira.base,
+      appUrl: config.appUrl || `${req.protocol}://${req.get('host')}`,
+    });
     const steps = outline.groups.flatMap((g) => g.sections.flatMap((s) => s.blocks)).filter((b) => b.type === 'step');
     const ids = steps.flatMap((s) => [
       ...s.parts.flatMap(([, html]) => [...html.matchAll(PICTURE)].map((m) => m[1])),
@@ -6195,6 +6353,7 @@ export function addSettingsRoutes(api, { store, config, settings, catalog, activ
       jiraAddress: config.jira.base,
       jiraNeedsEmail: config.jira.auth === 'basic',
       confluenceAddress: config.confluence.base,
+      speech: config.speech,
       roles: ROLES,
       labels: {
         step: STEP_STATUS,
@@ -6710,6 +6869,15 @@ img { display: block; max-width: 100%; height: auto; border: 1px solid var(--lin
 figure { margin: 12px 0 0; }
 .ph-need, .ph { color: var(--warn); font-weight: 600; }
 .top { font-size: 14px; }
+.top .record { margin-left: 20px; font-weight: 600; }
+.come-back { margin-top: 20px; padding: 14px 18px; border-left: 4px solid var(--link); border-radius: 6px; background: #e8f1fd; }
+.come-back b { color: var(--navy); }
+.come-back .go { display: inline-block; margin-top: 8px; padding: 7px 16px; border-radius: 6px; background: var(--link); color: #fff; font-weight: 600; text-decoration: none; }
+.come-back .address { margin-left: 12px; font-size: 13px; color: var(--quiet); overflow-wrap: anywhere; }
+.boxes { color: var(--quiet); }
+.step .boxes > * + * { margin-top: 0; }
+.boxes span { display: inline-block; margin-right: 18px; }
+.boxes i { display: inline-block; width: 13px; height: 13px; margin-right: 6px; border: 1.5px solid var(--quiet); border-radius: 3px; vertical-align: -2px; }
 @media print {
   @page { margin: 16mm 14mm; }
   body { background: none; font-size: 10.5pt; }
@@ -6726,6 +6894,9 @@ figure { margin: 12px 0 0; }
   .contents h3 { padding-top: 9px; font-size: 9.5pt; }
   .contents li { margin-top: 2px; }
   .contents .changes { font-size: 9pt; }
+  .come-back { margin-top: 14px; padding: 8px 14px; break-inside: avoid; }
+  .come-back .go { margin-top: 4px; padding: 3px 12px; }
+  .come-back .address { font-size: 8.5pt; }
   * { print-color-adjust: exact; }
 }
 `;
@@ -6752,21 +6923,30 @@ export function toHtmlFile(outline, pictures, { forPrint = false } = {}) {
   const withPictures = (html) =>
     html.replace(/<img[^>]*\/api\/assets\/([0-9a-f]{40})[^>]*>/g, (_, id) => image(id, 'Screenshot for this step'));
 
+  // For a printed copy: boxes to tick with a pen. On the screen: a link to the same step in the app.
+  const boxes = (s) =>
+    s.recordAt
+      ? `<dt>Result</dt><dd class="boxes">${['Done', 'Failed', 'Skipped'].map((x) => `<span><i></i>${x}</span>`).join('')}<a href="${esc(s.recordAt)}" target="_blank" rel="noopener noreferrer">Record it in the app</a></dd>`
+      : '';
+  const comeBack = (b) => `<div class="come-back"><p><b>${esc(b.title)}</b></p><p>${esc(b.text)}</p>
+<a class="go" href="${esc(b.href)}" target="_blank" rel="noopener noreferrer">${esc(b.label)}</a><span class="address">${esc(b.href)}</span></div>`;
+
   const step = (s) => `<div class="step" id="${s.id}">
 <h4>${s.number} ${esc(s.title)}</h4>
-${s.parts.length || s.result ? '<dl>' : ''}${s.parts
+${s.parts.length || s.result || s.recordAt ? '<dl>' : ''}${s.parts
     .map(([label, html]) => {
       const first = label === 'Before you start';
       return `<dt${first ? ' class="warn"' : ''}>${label}</dt><dd${first ? ' class="before"' : ''}>${withPictures(html)}</dd>`;
     })
     .join(
       '\n',
-    )}${s.result ? `<dt>Result</dt><dd class="result ${s.result.kind}"><b>${esc(s.result.text)}</b>${s.result.comment ? `<br>${esc(s.result.comment)}` : ''}</dd>` : ''}${s.parts.length || s.result ? '</dl>' : ''}
+    )}${s.result ? `<dt>Result</dt><dd class="result ${s.result.kind}"><b>${esc(s.result.text)}</b>${s.result.comment ? `<br>${esc(s.result.comment)}` : ''}</dd>` : boxes(s)}${s.parts.length || s.result || s.recordAt ? '</dl>' : ''}
 ${s.pictures.map((p) => `<figure>${image(p.id, p.caption)}<figcaption class="quiet">${esc(p.caption)}</figcaption></figure>`).join('')}
 </div>`;
 
   const block = (b) => {
     if (b.type === 'step') return step(b);
+    if (b.type === 'comeBack') return comeBack(b);
     if (b.type === 'heading') return `<h3>${esc(b.text)}</h3>`;
     if (b.type === 'table')
       return `<table><thead>${row('th', b.columns)}</thead><tbody>${b.rows.map((r) => row('td', r)).join('\n')}</tbody></table>`;
@@ -6788,6 +6968,7 @@ ${forPrint ? '<script src="/print.js"></script>' : ''}
 <h1>${esc(outline.title)}</h1>
 ${outline.overview ? `<p class="overview">${esc(outline.overview)}</p>` : ''}
 <table class="facts"><tbody>${outline.facts.map(([label, value]) => `<tr><th scope="row">${esc(label)}</th><td>${cell(value)}</td></tr>`).join('\n')}</tbody></table>
+${outline.start ? comeBack(outline.start) : ''}
 <nav class="contents" id="contents" aria-label="Contents">
 <h2>Contents</h2>
 <div>
@@ -6806,7 +6987,7 @@ ${outline.groups
 <h2>${s.number}. ${esc(s.title)}</h2>
 ${s.about ? `<p class="quiet">${esc(s.about)}</p>` : ''}
 ${s.blocks.map(block).join('\n')}
-<p class="top"><a href="#top">Back to top</a></p>
+<p class="top"><a href="#top">Back to top</a>${s.recordAt ? `<a class="record" href="${esc(s.recordAt)}" target="_blank" rel="noopener noreferrer">Finished? Record part ${s.number} in Orion Runbook</a>` : ''}</p>
 </section>`,
   )
   .join('\n')}
@@ -6830,6 +7011,7 @@ import {
   Packer,
   PageNumber,
   Paragraph,
+  SectionType,
   ShadingType,
   Table,
   TableCell,
@@ -7043,7 +7225,7 @@ function step(s, pictures) {
     });
   // A step stays on one page when it fits: every part is kept together with the next one.
   const rows = s.parts.map(([label, html], i) => {
-    const isLast = i === s.parts.length - 1 && !s.result;
+    const isLast = i === s.parts.length - 1 && !s.result && !s.recordAt;
     const content = fromHtml(html, pictures, !isLast);
     return row(label, content.length ? content : [para([])], isLast, label === 'Before you start' && 'FFF6E6');
   });
@@ -7053,6 +7235,20 @@ function step(s, pictures) {
     if (s.result.comment) text.push(para(runs(s.result.comment)));
     rows.push(row('Result', text, true, band));
   }
+  // For a printed copy: boxes to tick with a pen. On the screen: a link to the same step in the app.
+  if (!s.result && s.recordAt)
+    rows.push(
+      row(
+        'Result',
+        [
+          para([
+            ...runs('\u2610 Done      \u2610 Failed      \u2610 Skipped      ', { color: '52607A' }),
+            link(s.recordAt, runs('Record it in the app', { ...LINK, size: 19 })),
+          ]),
+        ],
+        true,
+      ),
+    );
   return [
     title(`${s.number}  ${s.title}`, HeadingLevel.HEADING_3, s.id),
     ...(rows.length ? [grid([LABEL_WIDTH, PAGE_WIDTH - LABEL_WIDTH], rows, NONE)] : []),
@@ -7060,7 +7256,25 @@ function step(s, pictures) {
   ];
 }
 
+/** The coloured box that asks the reader to record the results. The address is written out for a printed copy. */
+const comeBack = (b) => {
+  const inside = { shading: fill('E8F1FD'), indent: { left: 120, right: 120 }, keepNext: true };
+  return [
+    para(runs(b.title, { bold: true, color: NAVY }), { ...inside, spacing: { before: 160, after: 0 } }),
+    para(runs(b.text), { ...inside, spacing: { after: 0 } }),
+    para(
+      [link(b.href, runs(b.label, { ...LINK, bold: true })), ...runs(`   ${b.href}`, { size: 16, color: '52607A' })],
+      {
+        ...inside,
+        keepNext: false,
+        spacing: { after: 120 },
+      },
+    ),
+  ];
+};
+
 function block(b, pictures) {
+  if (b.type === 'comeBack') return comeBack(b);
   if (b.type === 'step') return step(b, pictures);
   if (b.type === 'heading') return [title(b.text, HeadingLevel.HEADING_2)];
   if (b.type === 'table') return [table(b.columns, b.rows), para([])];
@@ -7071,7 +7285,18 @@ const section = (s, pictures) => [
   title(`${s.number}. ${s.title}`, HeadingLevel.HEADING_1, s.id, s.number === 1), // page 1 is for the contents
   ...(s.about ? [para(runs(s.about, { color: '52607A' }))] : []),
   ...s.blocks.flatMap((b) => block(b, pictures)),
-  para([link('#top', runs('Back to top', LINK))], { spacing: { before: 160, after: 240 } }),
+  para(
+    [
+      link('#top', runs('Back to top', LINK)),
+      ...(s.recordAt
+        ? [
+            ...runs('        '),
+            link(s.recordAt, runs(`Finished? Record part ${s.number} in Orion Runbook`, { ...LINK, bold: true })),
+          ]
+        : []),
+    ],
+    { spacing: { before: 160, after: 240 } },
+  ),
 ];
 
 /** pictures: Map of id -> { data, type }. */
@@ -7104,7 +7329,7 @@ export async function toWord(outline, pictures) {
       ),
     ]),
   ]);
-  const children = [
+  const firstPage = [
     para(runs(`Deployment runbook ${outline.number}`, { color: '52607A' })),
     new Paragraph({
       heading: HeadingLevel.TITLE,
@@ -7113,16 +7338,21 @@ export async function toWord(outline, pictures) {
     }),
     ...(outline.overview ? [para(runs(outline.overview))] : []),
     grid(factWidths, facts),
+    ...(outline.start ? comeBack(outline.start) : []),
     title('Contents', HeadingLevel.HEADING_1, 'contents'),
-    ...contents,
-    ...outline.groups.flatMap((g) => g.sections).flatMap((s) => section(s, pictures)),
   ];
+  const parts = outline.groups.flatMap((g) => g.sections).flatMap((s) => section(s, pictures));
   const headingStyle = (size, color = NAVY) => ({ run: { size, bold: true, color } });
   const footer = new Paragraph({
     children: [
       new TextRun({ text: `${outline.number}   Page `, size: 17 }),
       new TextRun({ children: [PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES], size: 17 }),
     ],
+  });
+  const area = (type, children, column) => ({
+    properties: { type, column, page: { margin: { top: 1000, bottom: 1000, left: 1100, right: 1100 } } },
+    footers: { default: new Footer({ children: [footer] }) },
+    children,
   });
   const doc = new Document({
     creator: 'Orion Runbook',
@@ -7137,11 +7367,9 @@ export async function toWord(outline, pictures) {
       },
     },
     sections: [
-      {
-        properties: { page: { margin: { top: 1000, bottom: 1000, left: 1100, right: 1100 } } },
-        footers: { default: new Footer({ children: [footer] }) },
-        children,
-      },
+      area(SectionType.CONTINUOUS, firstPage),
+      area(SectionType.CONTINUOUS, contents, { count: 2, space: 400 }), // two columns, so it stays on page 1
+      area(SectionType.CONTINUOUS, parts), // continuous: only then does Word make the two columns equally long
     ],
   });
   return Packer.toBuffer(doc);
@@ -7221,58 +7449,58 @@ const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
 /** What is still missing. Worked out every time, so it is always current. */
 export function gapsOf(rb, { settings, catalog, last }) {
   const g = [];
-  const add = (level, text, area) => g.push({ level, text, area });
+  // area: the part of the app where this is fixed. The page turns it into a button.
+  const add = (level, text, area, role) => g.push({ level, text, area, role });
   const r = rb.release;
-  if (!r.changeNumber) add('stop', 'No change number (CHG). PROD and COB cannot start without it.', 'header');
-  if (!r.deployer) add('stop', 'Nobody is named as the main deployer.', 'header');
-  if (!r.secondDeployer) add('warn', 'Nobody is named as the secondary deployer.', 'header');
-  if (!r.dates?.prod) add('warn', 'No PROD release date.', 'header');
-  if (!r.windowStart || !r.windowEnd) add('warn', 'The change window start and end are not set.', 'header');
-  if (r.downtime) add('warn', 'This release needs downtime. Tell the users and get the window agreed.', 'header');
+  if (!r.changeNumber) add('stop', 'No change number (CHG). PROD and COB cannot start without it.', 'details');
+  if (!r.deployer) add('stop', 'Nobody is named as the main deployer.', 'details');
+  if (!r.secondDeployer) add('warn', 'Nobody is named as the secondary deployer.', 'details');
+  if (!r.dates?.prod) add('warn', 'No PROD release date.', 'details');
+  if (!r.windowStart || !r.windowEnd) add('warn', 'The change window start and end are not set.', 'details');
+  if (r.downtime) add('warn', 'This release needs downtime. Tell the users and get the window agreed.', 'details');
   if (!settings.namespace)
     add(
       'warn',
       'The OpenShift namespace is not set, so commands show <NAMESPACE>. Add it on the Settings page.',
       'settings',
     );
-  if (!r.targets.length) add('stop', 'No service or RHDH is selected.', 'edit');
+  if (!r.targets.length) add('stop', 'No service or RHDH is selected.', 'what');
   for (const t of r.targets) {
     const c = catalog.find((x) => x.id === t.id);
-    if (!t.build) add('warn', `${t.name}: no build number yet.`, 'targets');
     if (!last(t.id, 'PROD')?.build)
       add(
         'warn',
         `${t.name}: no earlier successful PROD build is recorded, so the rollback build is unknown.`,
-        'targets',
+        'history',
       );
-    if (c?.manual) add('warn', `${t.name} is deployed by hand. Check that the steps below fit it.`, 'targets');
+    if (c?.manual) add('warn', `${t.name} is deployed by hand. Check that the steps below fit it.`, 'none');
     if (t.kind === 'rhdh') {
       for (const p of t.plugins || [])
         if (!INTEGRITY.test(p.integrity || ''))
           add(
             'stop',
             `Plugin ${p.package || '(no name)'}: the integrity value is ${p.integrity ? 'not a complete sha512 value' : 'missing'}.`,
-            'edit',
+            'what',
           );
-      if (!t.plugins?.length) add('warn', 'RHDH is in this release but no plugin version is listed.', 'edit');
+      if (!t.plugins?.length) add('warn', 'RHDH is in this release but no plugin version is listed.', 'what');
     }
     if ((t.flags.config || t.flags.secret) && !t.variables?.length)
-      add('warn', `${t.name}: a config or secret change is ticked, but no variable names are listed.`, 'edit');
+      add('warn', `${t.name}: a config or secret change is ticked, but no variable names are listed.`, 'changes');
     for (const v of t.variables || []) {
       if (!v.name) {
-        add('stop', `${t.name}: a variable has no name.`, 'edit');
+        add('stop', `${t.name}: a variable has no name.`, 'changes');
         continue;
       }
       if (v.sensitive || v.type === 'E') continue;
       const empty = ENVS.filter((e) => !v.values?.[e]);
-      if (empty.length) add('stop', `${t.name}: ${v.name} has no value for ${empty.join(', ')}.`, 'edit');
+      if (empty.length) add('stop', `${t.name}: ${v.name} has no value for ${empty.join(', ')}.`, 'changes');
       for (const e of ['PROD', 'COB'])
         if (v.values?.[e] && v.values[e] === v.values?.DEV)
-          add('warn', `${t.name}: ${v.name} has the same value in ${e} and DEV. Confirm this is meant.`, 'edit');
+          add('warn', `${t.name}: ${v.name} has the same value in ${e} and DEV. Confirm this is meant.`, 'changes');
     }
   }
   if (r.database?.needed && !r.database.rollback)
-    add('stop', 'A database change is needed, but there is no way to reverse it written down.', 'edit');
+    add('stop', 'A database change is needed, but there is no way to reverse it written down.', 'changes');
   for (const p of rb.phases)
     for (const s of p.steps)
       if (s.missing)
@@ -7280,6 +7508,7 @@ export function gapsOf(rb, { settings, catalog, last }) {
           p.id === 'rollback' || p.id === 'database' || p.id.startsWith('deploy') ? 'stop' : 'warn',
           `${p.title}: ${s.title.replace(/^Write or upload/, 'no document for')}.`,
           'documents',
+          s.role,
         );
   const tbd = new Map();
   for (const s of rb.phases.flatMap((p) => p.steps)) if (s.tbd && !s.missing) tbd.set(s.id, s);
@@ -7309,6 +7538,7 @@ export function gapsOf(rb, { settings, catalog, last }) {
 //   Only if needed        rollback
 import crypto from 'node:crypto';
 import { esc } from '../html.js';
+import { settingsDocs, topicName, topicRole, topicsOf } from './needs.js';
 
 // Words in the title of a step that decide where the step goes.
 const AFTER_SUCCESS = /after success/i;
@@ -7381,11 +7611,12 @@ function toStep(phaseId, { d, s }) {
 }
 
 /** Stands in for a procedure that nobody has uploaded. */
-const missing = (phaseId, what) => ({
-  key: `${phaseId}~missing~1`,
+const missing = (phaseId, what, role, number = 1) => ({
+  key: `${phaseId}~missing~${number}`,
   id: 'TBD',
   title: `Write or upload the ${what} procedure`,
   missing: true,
+  role, // the kind of document that is needed
   tbd: true,
   openItems: [],
   action: `No ${esc(what)} document is loaded, so there are no steps here. Upload it on the Procedures page, then update this runbook.`,
@@ -7453,7 +7684,7 @@ function preDeployment(using) {
       title: 'Pre-deployment checks',
       when: 'before',
       notes: notesOf(docs),
-      steps: docs.length ? steps.map((x) => toStep('pre', x)) : [missing('pre', 'pre-deployment')],
+      steps: docs.length ? steps.map((x) => toStep('pre', x)) : [missing('pre', 'pre-deployment', 'pre-deployment')],
     },
     go: go.map((x) => toStep('go', x)),
   };
@@ -7496,7 +7727,13 @@ function settingsAndSecrets(target, using) {
 
   const isRemoval = (x) => AFTER_SUCCESS.test(x.s.title);
   const toVerify = main.filter((x) => !isRemoval(x) && isVerify(x.s));
-  const steps = main.filter((x) => !isRemoval(x) && !isVerify(x.s)).map((x) => toStep(id, x));
+  const own = main.filter((x) => !isRemoval(x) && !isVerify(x.s)).map((x) => toStep(id, x));
+  // When only the documents with commands are there, their steps are the steps.
+  const steps = own.length ? own : references.splice(0);
+  // Settings can have a document while secrets have none, or the other way round. Each gap is shown.
+  const gaps = topicsOf(target)
+    .filter((topic) => !settingsDocs(target, topic, using).length)
+    .map((topic, i) => missing(id, topicName(topic), topicRole(target, topic), i + 1));
   // Old variables are removed only for a renamed (D) or removed (E) variable, or when no list was given.
   const hasOld = !variables.length || variables.some((v) => ['D', 'E'].includes(v.type));
   const what = [config && 'settings', secret && 'secrets'].filter(Boolean).join(' and ');
@@ -7510,7 +7747,7 @@ function settingsAndSecrets(target, using) {
       showVariables: true,
       notes: notesOf([...ownDocs, ...(isRhdh && secret ? vault : [])]),
       references,
-      steps: steps.length ? steps : [missing(id, `${what} update`)],
+      steps: [...gaps, ...steps],
     },
     verify: {
       id: `verify.${target.id}`,
@@ -7533,7 +7770,9 @@ function databaseChange(using) {
     when: 'before',
     showDatabase: true,
     notes: notesOf(docs),
-    steps: docs.length ? pick(docs).map((x) => toStep('database', x)) : [missing('database', 'database change')],
+    steps: docs.length
+      ? pick(docs).map((x) => toStep('database', x))
+      : [missing('database', 'database change', 'database')],
   };
 }
 
@@ -7566,14 +7805,22 @@ function deployment(target, using, manual) {
       notes: notesOf(docs),
       steps: docs.length
         ? steps.map((x) => toStep(prodId, x))
-        : [missing(prodId, isRhdh ? 'RHDH deployment' : 'service deployment')],
+        : [
+            missing(
+              prodId,
+              isRhdh ? 'RHDH deployment' : 'service deployment',
+              isRhdh ? 'rhdh-deployment' : 'service-deployment',
+            ),
+          ],
     },
   };
 }
 
 function postDeployment(using, draft) {
   const docs = using('post-deployment');
-  const steps = docs.length ? pick(docs).map((x) => toStep('post', x)) : [missing('post', 'post-deployment')];
+  const steps = docs.length
+    ? pick(docs).map((x) => toStep('post', x))
+    : [missing('post', 'post-deployment', 'post-deployment')];
   return {
     id: 'post',
     title: 'Post-deployment checks',
@@ -7590,12 +7837,44 @@ function rollback(using) {
     title: 'Rollback',
     when: 'if-needed',
     notes: notesOf(docs),
-    steps: docs.length ? pick(docs).map((x) => toStep('rollback', x)) : [missing('rollback', 'rollback')],
+    steps: docs.length ? pick(docs).map((x) => toStep('rollback', x)) : [missing('rollback', 'rollback', 'rollback')],
   };
+}
+
+/** A step that a person added to this runbook only. It goes after the given step, or to the end. */
+export function ownStep(rb, phase, { after, title, action, expected }) {
+  const all = rb.phases.flatMap((p) => p.steps).filter((s) => s.own);
+  const lines = (text) => esc(text).replace(/\n/g, '<br>');
+  const step = {
+    key: `${phase.id}~own~${crypto.randomUUID()}`,
+    id: `ADDED-${Math.max(0, ...all.map((s) => Number(s.id.split('-')[1]))) + 1}`,
+    own: true,
+    after,
+    title,
+    action: lines(action),
+    expected: lines(expected),
+    tbd: false,
+    openItems: [],
+    status: 'todo',
+    by: '',
+    at: '',
+    comment: '',
+    proof: [],
+  };
+  insertAfter(phase, after, step);
+  return step;
+}
+function insertAfter(phase, after, step) {
+  const at = phase.steps.findIndex((s) => s.key === after);
+  phase.steps.splice(at < 0 ? phase.steps.length : at + 1, 0, step);
 }
 
 /** When a runbook is rebuilt, a step with the same key keeps its status, comment and pictures. */
 function keepProgress(phases, previous) {
+  for (const old of previous.phases) {
+    const phase = phases.find((p) => p.id === old.id);
+    if (phase) for (const step of old.steps.filter((s) => s.own)) insertAfter(phase, step.after, step);
+  }
   const before = new Map(previous.phases.flatMap((p) => p.steps).map((s) => [s.key, s]));
   for (const step of phases.flatMap((p) => p.steps)) {
     const old = before.get(step.key);
@@ -7659,15 +7938,104 @@ export function linker(release, { jiraBase = '', tools = [] } = {}) {
   };
 }
 
+/server/runbook/needs.js
+// Which procedures a release needs, and whether they are there. The release form shows this before the
+// runbook is made, so a missing Word document is noticed early.
+import { checkDocs } from '../documents/checks.js';
+import { ROLES } from '../documents/roles.js';
+
+const TOPIC = {
+  secret: { needs: (t) => t.flags.secret || t.variables?.some((v) => v.sensitive), what: 'Vault secret update' },
+  config: { needs: (t) => t.flags.config || t.variables?.some((v) => !v.sensitive), what: 'configuration update' },
+};
+export const topicsOf = (target) => Object.keys(TOPIC).filter((topic) => TOPIC[topic].needs(target));
+export const topicName = (topic) => TOPIC[topic].what;
+export const topicRole = (target, topic) =>
+  topic === 'secret' ? 'vault-secrets' : target.kind === 'rhdh' ? 'rhdh-config' : 'service-config';
+
+/** The documents with steps for one kind of change (secret or config) of one service or RHDH. */
+export function settingsDocs(target, topic, using) {
+  const isRhdh = target.kind === 'rhdh';
+  const fits = (s) => s.topic === topic || (topic === 'config' && s.topic === 'both');
+  const own = isRhdh ? using(topicRole(target, topic)) : using('service-config').filter((d) => d.steps.some(fits)); // this document can hold both kinds
+  const inScope = (s) => s.topic === topic && ['both', isRhdh ? 'rhdh' : 'service'].includes(s.scope);
+  const others = [
+    ...using('config-update').filter((d) => d.steps.some(inScope)),
+    ...(topic === 'secret' && !isRhdh ? using('vault-secrets') : []),
+  ];
+  return [...own, ...others].filter((d) => d.steps.length);
+}
+
+/**
+ * [{ id, title, role, roleLabel, targets, state, docs, problems, sameMistakeAs }]
+ * state: 'ready' (your document), 'example' (only the built-in text) or 'missing' (no steps at all)
+ */
+export function neededProcedures(release, allDocs) {
+  const docs = allDocs.filter((d) => !d.archived);
+  const using = (role) => docs.filter((d) => d.role === role);
+  const problems = checkDocs(docs.filter((d) => !d.starter));
+
+  const need = (id, title, role, found = using(role), targets = [], isMissing = !found.length) => {
+    const used = [...new Set(found)];
+    const own = used.filter((d) => !d.starter);
+    return {
+      id,
+      title,
+      role,
+      roleLabel: ROLES[role],
+      targets: targets.map((t) => t.name),
+      state: isMissing ? 'missing' : own.length ? 'ready' : 'example',
+      docs: (own.length ? own : used).map((d) => ({
+        id: d.id,
+        name: d.name,
+        starter: !!d.starter,
+        written: !!d.written,
+        tbd: d.steps.filter((s) => s.tbd).length,
+        steps: d.steps.map((s) => s.title),
+      })),
+      problems: problems.filter((p) => p.docs.some((d) => own.some((o) => o.id === d.id))),
+    };
+  };
+
+  const services = release.targets.filter((t) => t.kind !== 'rhdh');
+  const rhdh = release.targets.filter((t) => t.kind === 'rhdh');
+  const settings = (id, title, topic, targets) => {
+    const changed = targets.filter((t) => topicsOf(t).includes(topic));
+    if (!changed.length) return null;
+    const found = changed.map((t) => settingsDocs(t, topic, using));
+    const isMissing = found.some((list) => !list.length);
+    return need(id, title, topicRole(changed[0], topic), found.flat(), changed, isMissing);
+  };
+
+  const all = [
+    need('pre', 'Checks before the deployment', 'pre-deployment'),
+    settings('vault', 'Vault secrets', 'secret', release.targets),
+    settings('config.service', 'Configuration of the services', 'config', services),
+    settings('config.rhdh', 'Configuration of RHDH', 'config', rhdh),
+    release.database?.needed && need('database', 'Database changes', 'database'),
+    services.length && need('services', 'Deploy the services', 'service-deployment', undefined, services),
+    rhdh.length && need('rhdh', 'Deploy RHDH', 'rhdh-deployment', undefined, rhdh),
+    need('post', 'Checks after the deployment', 'post-deployment'),
+    need('rollback', 'Rollback', 'rollback'),
+  ].filter(Boolean);
+  // One document can be used in two places. Its mistake is told in full once; the second place names the first.
+  const mistakes = (n) => n.problems.filter((p) => p.level === 'stop');
+  return all.map((n, i) => {
+    const first = all.slice(0, i).find((o) => mistakes(n).length && mistakes(n).every((p) => o.problems.includes(p)));
+    return { ...n, sameMistakeAs: first?.title };
+  });
+}
+
 /server/runbook/outline.js
 // The finished runbook as one list of sections, in reading order. The Word file, the HTML file and the
 // PDF are all made from this, so they always say the same. It holds what a reader needs to do the
 // deployment. Where a step came from, and what is still missing, stays in the app.
 //
 // outline  { number, title, overview, facts: [[label, cell]], groups: [{ label, sections }] }
-// section  { id, number, title, about, blocks, changes }. changes: [[label, 'Yes' or 'No', cell]], shown in the contents
-// block    { type: 'text', text } | { type: 'heading', text } | { type: 'table', columns, rows }
-//          | { type: 'step', id, number, title, parts: [[label, html]], pictures: [{ id, caption }], result }
+// section  { id, number, title, about, blocks, changes, phaseId, recordAt }. recordAt: where the app takes the results.
+//           changes: [[label, 'Yes' or 'No', cell]], shown in the contents
+// block    { type: 'comeBack', title, text, href, label } | { type: 'text', text } | { type: 'heading', text } | { type: 'table', columns, rows }
+//          | { type: 'step', key, id, number, title, parts: [[label, html]], pictures: [{ id, caption }], result, recordAt }
 //          result: { kind: 'good' | 'bad' | 'warn' | 'open', text, comment }
 // cell     text, or { text, href }, or a list of these. A href that starts with # is a place in the same document.
 import { ENVS, STEP_STATUS } from '../helpers.js';
@@ -7695,22 +8063,66 @@ const COMMAND =
   /<p>((?:\$ |curl |oc |kubectl |helm |git (?:clone|checkout|pull|push|tag|add|commit|merge)\b)[\s\S]*?)<\/p>/g;
 const showCommands = (html) => html.replace(COMMAND, '<pre><code>$1</code></pre>');
 
-export function outlineOf(v, { jiraBase = '' } = {}) {
+/**
+ * appUrl: the address of the app. With it, the file tells the reader to come back, and links to the right place.
+ * A closed runbook has nothing left to record.
+ */
+export function outlineOf(v, { jiraBase = '', appUrl = '' } = {}) {
   const r = v.release;
+  const home = appUrl && !v.closure ? `${appUrl}/runbooks/${v.id}` : '';
   const tickets = ticketsOf(r, jiraBase);
-  const phases = (when) => v.phases.filter((p) => p.when === when).map((p) => phaseSection(v, p));
+  const phases = (when) => v.phases.filter((p) => p.when === when).map((p) => phaseSection(v, p, home));
   const groups = [
     { label: 'This release', sections: [deployed(v), updates(v)] },
     ...GROUPS.map(([when, label]) => ({ label, sections: phases(when) })),
-    { label: 'Records', sections: [record(v), signoffs(v), teamUpdates(v), result(v), tickets] },
+    {
+      label: 'Records',
+      sections: [home && comeBack(home), record(v), signoffs(v), teamUpdates(v), result(v), tickets],
+    },
   ]
     .map((g) => ({ ...g, sections: g.sections.filter(Boolean) }))
     .filter((g) => g.sections.length);
 
   numberAll(groups);
   linkSteps(groups);
-  return { number: v.number, title: r.title, overview: r.overview, facts: factsOf(r, tickets), groups };
+  return {
+    number: v.number,
+    title: r.title,
+    overview: r.overview,
+    facts: factsOf(r, tickets),
+    start: home && {
+      type: 'comeBack',
+      title: 'Come back when you are done',
+      text: 'Follow this copy step by step. Then record the results in Orion Runbook, so the team has the record.',
+      href: `${home}#record`,
+      label: 'Record the results',
+    },
+    groups,
+  };
 }
+
+const comeBack = (home) => ({
+  id: 'come-back',
+  title: 'Record the results in Orion Runbook',
+  blocks: [
+    {
+      type: 'comeBack',
+      title: 'The deployment is over. Please finish the record.',
+      text: 'Every part and step has the same number in the app as in this copy. If all went well, one click records it.',
+      href: `${home}#record`,
+      label: 'Open this runbook and record the results',
+    },
+    table(
+      ['What to enter', 'Where'],
+      [
+        ['The result of each step, or of a whole part', { text: 'Quick finish', href: `${home}#record` }],
+        ['What went wrong: write it in the comment of the step', { text: 'Overview', href: home }],
+        ['Screenshots as evidence', { text: 'Overview', href: home }],
+        ['Sign-offs and the final result', { text: 'Updates, sign-off, closing', href: `${home}?part=signoff` }],
+      ],
+    ),
+  ],
+});
 
 function factsOf(r, tickets) {
   const builds = r.targets.filter((t) => t.build).map((t) => `${t.name}: ${t.build}`);
@@ -7810,10 +8222,11 @@ function updates(v) {
   };
 }
 
-function phaseSection(v, phase) {
+function phaseSection(v, phase, home) {
   const r = v.release;
   const suffix = (s) => (phase.id === 'close' ? r.targets.find((t) => t.id === s.targetId)?.name : '');
-  const toBlock = (s) => stepBlock(s, suffix(s), r.timeZone);
+  const recordAt = home && `${home}?part=${encodeURIComponent(phase.id)}`;
+  const toBlock = (s) => stepBlock(s, suffix(s), r.timeZone, recordAt);
   const blocks = [];
   if (phase.showDatabase)
     blocks.push(
@@ -7827,16 +8240,19 @@ function phaseSection(v, phase) {
     blocks.push(heading('Checks for every release'));
   }
   blocks.push(...usual.map(toBlock));
-  if (phase.references.length) blocks.push(heading('Commands for these steps'), ...phase.references.map(toBlock));
+  if (phase.references.length)
+    blocks.push(heading('Commands for these steps'), ...phase.references.map((s) => ({ ...toBlock(s), recordAt: '' })));
   return {
     id: sectionId(phase.id),
+    phaseId: phase.id,
+    recordAt,
     title: phase.title,
     about: phase.manual ? 'This service is deployed by hand. Check that these steps fit it before you start.' : '',
     blocks,
   };
 }
 
-function stepBlock(s, suffix, timeZone) {
+function stepBlock(s, suffix, timeZone, recordAt) {
   if (s.missing) return text(NOT_WRITTEN);
   const parts = [
     ['Before you start', s.warning],
@@ -7851,6 +8267,8 @@ function stepBlock(s, suffix, timeZone) {
   const started = s.status !== 'todo';
   return {
     type: 'step',
+    key: s.key,
+    recordAt: recordAt && ['todo', 'doing'].includes(s.status) ? `${recordAt}&step=${encodeURIComponent(s.key)}` : '',
     sourceId: s.id,
     title: s.title + (suffix ? `: ${suffix}` : ''),
     parts: parts.filter(([, html]) => html).map(([label, html]) => [label, showCommands(html)]),
@@ -8253,6 +8671,8 @@ import { DEPLOY_STATUS, ENVS, FINISHED, GOOD, OUTCOME, RUNBOOK_STATUS, SIGN_STAT
 import { HOME_ZONE, dayIn } from '../time.js';
 import { linker } from './links.js';
 import { gapsOf } from './gaps.js';
+import { outlineOf } from './outline.js';
+import { checkDocs } from '../documents/checks.js';
 import { fill, fillStep, valuesFor } from './placeholders.js';
 
 /** Steps that count towards the progress. Rollback steps do not, because they are only needed when something fails. */
@@ -8261,6 +8681,23 @@ const progressOf = (runbook) => {
   const steps = countedSteps(runbook);
   return { total: steps.length, done: steps.filter((s) => FINISHED.includes(s.status)).length };
 };
+
+/** Somebody took the runbook along as a file, and some results are not entered yet. */
+const needsRecord = (runbook) => {
+  const { done, total } = progressOf(runbook);
+  return !!runbook.downloaded && !runbook.closure && done < total;
+};
+
+/** The numbers of the downloaded file (3 and 3.1), so a printed page is easy to find again in the app. */
+function addNumbers(full) {
+  const sections = outlineOf(full).groups.flatMap((g) => g.sections);
+  const steps = new Map(sections.flatMap((s) => s.blocks).map((b) => [b.key, b.number]));
+  for (const phase of full.phases) {
+    phase.number = sections.find((s) => s.phaseId === phase.id)?.number;
+    for (const step of phase.steps) step.number = steps.get(step.key);
+  }
+  return full;
+}
 
 export class RunbookView {
   constructor({ store, config, settings, catalog }) {
@@ -8314,6 +8751,8 @@ export class RunbookView {
       targets: r.targets.map((t) => t.name),
       waitingFor: rb.signoffs.filter((s) => s.status === 'pending').map((s) => s.role),
       progress: progressOf(rb),
+      downloaded: rb.downloaded,
+      needsRecord: needsRecord(rb),
       updatedAt: rb.updatedAt,
     };
   }
@@ -8363,7 +8802,19 @@ export class RunbookView {
       const current = this.store.get('documents', used.id);
       return !current || current.archived || current.version !== used.version;
     };
-    return {
+    // A document that was missing when the steps were built, and is there now.
+    const documents = this.store.list('documents').filter((d) => !d.archived);
+    const wanted = new Set(rb.phases.flatMap((p) => p.steps.filter((s) => s.missing && s.role).map((s) => s.role)));
+    const arrived = documents.filter((d) => wanted.has(d.role));
+    const mistakes = checkDocs(documents.filter((d) => !d.starter && rb.documents.some((used) => used.id === d.id)))
+      .filter((p) => p.level === 'stop')
+      .map((p) => ({
+        level: 'stop',
+        text: `${p.docs.map((d) => d.name).join(', ')}: ${p.text}`,
+        area: 'problems',
+      }));
+
+    return addNumbers({
       ...rb,
       release,
       phases,
@@ -8371,12 +8822,13 @@ export class RunbookView {
       last,
       lastAttempt,
       statusLabel: RUNBOOK_STATUS[rb.status],
-      gaps: closure?.gaps || gapsOf(rb, { settings, catalog, last: lastGood }),
+      gaps: closure?.gaps || [...gapsOf(rb, { settings, catalog, last: lastGood }), ...mistakes],
       signoffs: rb.signoffs.map((s) => ({ ...s, statusLabel: SIGN_STATUS[s.status] })),
       closure: closure && { ...closure, outcomeLabel: OUTCOME[closure.outcome] },
       progress: progressOf(rb),
-      newerDocs: closure ? [] : rb.documents.filter(isOutdated).map((d) => d.name),
-    };
+      needsRecord: needsRecord(rb),
+      newerDocs: closure ? [] : [...rb.documents.filter(isOutdated), ...arrived].map((d) => d.name),
+    });
   }
 }
 
@@ -10348,6 +10800,80 @@ test('many steps and deployments are finished with one click, and it can be undo
   await call('PATCH', `${u}/deployments/${prod[0].targetId}/PROD`, { status: 'none' });
 });
 
+test('says which procedures are missing, and steps can be written in the app', async () => {
+  const { draft } = (await call('POST', '/api/import', { jiraKey: 'DEMO-500', jiraEmail: 'a.b@example.com' })).body;
+  const release = { ...draft, title: 'Missing steps', database: { needed: true, notes: 'x', rollback: 'y' } };
+  const check = async () => {
+    const { body } = await call('POST', '/api/runbooks/check', release);
+    return Object.fromEntries(body.map((n) => [n.id, n]));
+  };
+  let needs = await check();
+  assert.equal(needs.database.state, 'missing');
+  assert.equal(needs.rollback.state, 'example');
+  assert.notEqual(needs.vault.state, 'missing');
+
+  let rb = (await call('POST', '/api/runbooks', release)).body;
+  const u = `/api/runbooks/${rb.id}`;
+  assert.ok(rb.gaps.some((g) => g.level === 'stop' && g.role === 'database' && g.area === 'documents'));
+
+  const write = (steps) => call('POST', '/api/documents/written', { role: 'database', steps });
+  assert.equal((await write([{ title: 'Only a title' }])).status, 400);
+  const password = 'password: Zx81Qw9!kLm2';
+  const written = await write([
+    { title: 'Run the script', where: 'PROD database', action: `Run V1.sql\n${password}`, expected: 'It says OK' },
+    { title: 'Check the table', action: 'Look for <RFP_ID>' },
+  ]);
+  assert.deepEqual([written.status, written.body.stepCount], [200, 2]);
+  const file = await fs.readFile(path.join(config.docsDir, 'Database changes - written in the app.docx'));
+  assert.ok(file.length > 1000, 'kept as a Word file');
+  assert.doesNotMatch(JSON.stringify(store.list('documents')), /Zx81Qw9/);
+  needs = await check();
+  assert.deepEqual([needs.database.state, needs.database.docs[0].written], ['ready', true]);
+
+  rb = (await call('GET', u)).body;
+  const database = rb.phases.find((p) => p.id === 'database');
+  assert.deepEqual(
+    database.steps.map((s) => s.title),
+    ['Run the script', 'Check the table'],
+    'a runbook that is being prepared takes the steps by itself',
+  );
+  assert.match(database.steps[0].where, /PROD database/);
+  assert.match(database.steps[1].action, /DEMO-500/);
+  assert.match(database.steps[0].number, /^\d+\.1$/);
+  await call('PATCH', `/api/documents/${written.body.id}`, { archived: true });
+  await fs.rm(config.docsDir, { recursive: true });
+});
+
+test('a step can be added to one runbook, and it stays when the runbook is rebuilt', async () => {
+  const { draft } = (await call('POST', '/api/import', { jiraKey: 'DEMO-500', jiraEmail: 'a.b@example.com' })).body;
+  const rb = (await call('POST', '/api/runbooks', { ...draft, title: 'Own step' })).body;
+  const u = `/api/runbooks/${rb.id}`;
+  const after = rb.phases[0].steps[0].key;
+  const body = { phaseId: 'pre', after, title: 'Call the team', action: 'Line 1\n2 < 3' };
+  await call('POST', `${u}/own-steps`, body);
+  let v = (await call('PUT', `${u}/release`, rb.release)).body;
+  const own = v.phases[0].steps[1];
+  assert.deepEqual([own.title, own.action], ['Call the team', 'Line 1<br>2 &lt; 3']);
+  assert.equal((await call('DELETE', `${u}/own-steps/${encodeURIComponent(after)}`)).status, 400);
+  v = (await call('DELETE', `${u}/own-steps/${encodeURIComponent(own.key)}`)).body;
+  assert.ok(!v.phases[0].steps.some((s) => s.own));
+});
+
+test('a downloaded runbook leads back to the app, and the app asks for the results', async () => {
+  const { draft } = (await call('POST', '/api/import', { jiraKey: 'DEMO-500', jiraEmail: 'a.b@example.com' })).body;
+  const rb = (await call('POST', '/api/runbooks', { ...draft, title: 'Taken along' })).body;
+  const u = `/api/runbooks/${rb.id}`;
+  assert.equal(rb.needsRecord, false);
+  const html = (await call('GET', `${u}/export.html`)).body.toString();
+  const home = `${base}/runbooks/${rb.id}`;
+  assert.ok(html.includes(`${home}#record`), 'the box at the top');
+  const { key, number } = rb.phases[0].steps[0];
+  assert.ok(html.includes(`${home}?part=pre&amp;step=${encodeURIComponent(key)}`), 'a link at every open step');
+  assert.ok(html.includes(`<h4>${number} `), 'the same number as in the app');
+  const v = (await call('GET', u)).body;
+  assert.deepEqual([v.needsRecord, v.downloaded.format, v.downloaded.by], [true, 'HTML', 'Pat']);
+});
+
 test('blocks requests from other websites', async () => {
   assert.equal((await fetch(`${base}/api/runbooks`, { method: 'POST' })).status, 403);
   assert.equal((await call('GET', '/api/assets/..%2f..%2fx')).status, 404);
@@ -11009,6 +11535,7 @@ import { pageFromText, pageRef, readPage, normDates, sliceByText } from '../serv
 import { emailFromName } from '../server/sources/jira-email.js';
 import { normaliseIssue } from '../server/sources/jira.js';
 import { dashboardOf, lastMonths } from '../server/routes/dashboard.js';
+import { neededProcedures } from '../server/runbook/needs.js';
 import { outlineOf } from '../server/runbook/outline.js';
 import { linker } from '../server/runbook/links.js';
 import { dateText, dayIn, momentText, timeZoneOrEmpty, windowText } from '../server/time.js';
@@ -11448,6 +11975,23 @@ test('reads every line of the release ticket (RFP)', () => {
   ])
     assert.match(warnings, re);
   assert.doesNotMatch(JSON.stringify(d), /C12345B-400/, 'the parent epic is not a change');
+});
+
+test('tells a mistake in a shared document once, and never calls that document ready', () => {
+  const step = (topic) => ({ title: topic, topic, scope: 'service' });
+  const doc = {
+    id: 'd1',
+    name: 'Config-Update.docx',
+    role: 'config-update',
+    html: '<p>X-Vault-Token v1/kv "data": [ ]</p>',
+    steps: [step('secret'), step('config')],
+  };
+  const target = { name: 'Orion Services', kind: 'service', flags: { secret: true, config: true } };
+  const needs = neededProcedures({ targets: [target] }, [doc]);
+  const [vault, config] = ['vault', 'config.service'].map((id) => needs.find((n) => n.id === id));
+  assert.equal(vault.sameMistakeAs, undefined);
+  assert.equal(config.sameMistakeAs, 'Vault secrets');
+  assert.ok(config.problems.some((p) => p.level === 'stop'));
 });
 
 /test/store.test.js
@@ -11929,7 +12473,7 @@ const Next = ({ list }) => (
 
 /web/src/documents.jsx
 // The procedures. People bring Word files; one row for each kind of procedure shows which file is used.
-import { useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { RefreshCw, Upload } from 'lucide-react';
 import {
   Html,
@@ -11945,27 +12489,9 @@ import {
   fmtTime,
   useApp,
   useLoad,
+  useUrl,
 } from './lib.jsx';
-
-const WORD = '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-
-/** A button that opens the file chooser for Word files. */
-function ChooseWord({ label, onFiles, multiple, primary, disabled }) {
-  const input = useRef();
-  const pick = (e) => {
-    const files = [...e.target.files];
-    e.target.value = ''; // so the same file can be chosen again
-    if (files.length) onFiles(files);
-  };
-  return (
-    <>
-      <input ref={input} type="file" hidden multiple={multiple} accept={WORD} onChange={pick} />
-      <button className={primary ? 'primary' : ''} disabled={disabled} onClick={() => input.current.click()}>
-        {label}
-      </button>
-    </>
-  );
-}
+import { ChooseWord, WriteSteps } from './procedures.jsx';
 
 function DropArea({ onFiles, busy }) {
   const [over, setOver] = useState(false);
@@ -12018,6 +12544,20 @@ export function Documents() {
   const [busy, setBusy] = useState(false);
 
   const [fixed, setFixed] = useState([]);
+  const [writing, setWriting] = useState(null); // { role, docId }
+  // A button such as "Add the document" opens this page at the right row.
+  const wanted = useUrl().searchParams.get('for');
+  const isLoaded = !!state.data;
+  useEffect(() => {
+    if (!isLoaded) return;
+    const place = wanted ? document.querySelector('tr.wanted') : document.getElementById(location.hash.slice(1));
+    place?.scrollIntoView({ block: 'center' });
+  }, [isLoaded, wanted]);
+  const writeButton = (role, docId) => (
+    <button className="plain" disabled={busy} onClick={() => setWriting({ role, docId })}>
+      {docId ? 'Change the steps' : 'Write the steps'}
+    </button>
+  );
 
   /** Shows the newest problems, and says which of the earlier ones are gone. */
   const showNewest = (next) => {
@@ -12054,7 +12594,7 @@ export function Documents() {
   };
 
   const documentRow = (role, label, doc) => (
-    <tr key={doc.id}>
+    <tr key={doc.id} className={role === wanted ? 'wanted' : ''}>
       <td>
         {doc.starter || !canEdit ? (
           label
@@ -12102,6 +12642,7 @@ export function Documents() {
                 Stop using
               </button>
             )}
+            {(doc.starter || doc.written) && writeButton(role, doc.written && doc.id)}
             <ChooseWord
               label={doc.starter ? 'Upload Word file' : 'Replace'}
               disabled={busy}
@@ -12114,10 +12655,10 @@ export function Documents() {
   );
   const emptyRow = (role, label) =>
     role !== 'reference' && (
-      <tr key={role}>
+      <tr key={role} className={role === wanted ? 'wanted' : ''}>
         <td>{label}</td>
         <td>
-          <span className="muted">No document</span>
+          <State kind={role === wanted ? 'bad' : 'none'}>No document</State>
         </td>
         <td />
         <td />
@@ -12125,7 +12666,13 @@ export function Documents() {
         <td>
           {canEdit && (
             <div className="row right">
-              <ChooseWord label="Upload Word file" disabled={busy} onFiles={(files) => upload(files, { role })} />
+              {writeButton(role)}
+              <ChooseWord
+                label="Upload Word file"
+                primary={role === wanted}
+                disabled={busy}
+                onFiles={(files) => upload(files, { role })}
+              />
             </div>
           )}
         </td>
@@ -12148,6 +12695,23 @@ export function Documents() {
             ))}
           </ul>
         </Note>
+      )}
+      {wanted && status.roles[wanted] && (
+        <Note kind="warn" title={`Needed: ${status.roles[wanted]}`}>
+          Upload your Word file in the marked row, or write the steps there. A runbook that is still being prepared
+          takes them over by itself.{' '}
+          <a href="/" onClick={(e) => (e.preventDefault(), history.back())}>
+            Go back to the runbook
+          </a>
+        </Note>
+      )}
+      {writing && (
+        <WriteSteps
+          {...writing}
+          title={status.roles[writing.role]}
+          onClose={() => setWriting(null)}
+          onSaved={state.reload}
+        />
       )}
       <Loaded state={state}>
         {({ documents, problems, checkedAt }) => (
@@ -12180,6 +12744,7 @@ function Problems({ problems, fixed, checkedAt, busy, canEdit, onCheck, onUpload
   const mustFix = problems.filter((p) => p.level === 'stop').length;
   return (
     <Section
+      id="problems"
       title={problems.length ? `Problems in your documents (${problems.length})` : 'No problems in your documents'}
       about={`${mustFix ? `${mustFix} must be fixed. ` : ''}Last checked ${fmtTime(checkedAt)}.`}
       actions={
@@ -12287,6 +12852,353 @@ export function DocumentPage({ id }) {
         </Page>
       )}
     </Loaded>
+  );
+}
+
+/web/src/follow.jsx
+// Doing the deployment on the screen: one step at a time, in the order of the runbook.
+import { useEffect, useRef } from 'react';
+import { ArrowLeft, ArrowRight, Check, ImagePlus, Undo2, X } from 'lucide-react';
+import { Note, State, StepIcon, fmtTime, fmtWindow, formValues, go } from './lib.jsx';
+import { resultsOf, useFinish } from './quick-finish.jsx';
+import { AddStep, FINISHED, Plugins, Proof, Signed, StepText, Variables, useStep } from './runbook-steps.jsx';
+import { Speak } from './speak.jsx';
+
+const isDeployed = (status) => !['none', 'running'].includes(status);
+
+/** Every step, and after the steps of a deployment the question how it went. Rollback is left out. */
+export function itemsOf(rb) {
+  return rb.phases
+    .filter((p) => p.when !== 'if-needed')
+    .flatMap((phase) => {
+      const [first] = resultsOf(phase);
+      const results = first ? (first.env === 'PROD' ? [first, { ...first, env: 'COB' }] : [first]) : [];
+      const steps = phase.steps.map((step) => ({
+        key: step.key,
+        phase,
+        step,
+        label: `${step.number || ''} ${step.title}`.trim(),
+        status: step.status,
+        isOpen: !FINISHED.includes(step.status),
+      }));
+      if (!results.length) return steps;
+      const states = results.map((r) => rb.matrix[r.targetId][r.env].status);
+      const isOpen = !isDeployed(states[0]); // COB can come later
+      const isBad = states.some((s) => ['failed', 'rolled-back'].includes(s));
+      return [
+        ...steps,
+        {
+          key: `result.${phase.id}`,
+          phase,
+          results,
+          label: 'How did it go?',
+          status: isBad ? 'failed' : isOpen ? 'todo' : 'done',
+          isOpen,
+        },
+      ];
+    });
+}
+export const followUrl = (id, key) => `/runbooks/${id}?part=follow${key ? `&step=${encodeURIComponent(key)}` : ''}`;
+
+export function Follow({ rb, act, editable, wanted }) {
+  const items = itemsOf(rb);
+  const at = wanted === 'end' ? items.length : items.findIndex((i) => i.key === wanted);
+  const firstOpen = items.findIndex((i) => i.isOpen);
+  const place = at >= 0 ? at : firstOpen >= 0 ? firstOpen : items.length;
+  const item = items[place];
+  const done = items.filter((i) => !i.isOpen).length;
+  const show = (index) => go(followUrl(rb.id, items[index]?.key || 'end'));
+  // The address keeps the place, so the regular refresh of the page never jumps to another step.
+  useEffect(() => {
+    if (at < 0) history.replaceState(null, '', followUrl(rb.id, items[place]?.key || 'end'));
+  });
+  /** To the next open step after this one. Then to one that was passed over. Then to the end. */
+  const onward = (next) => {
+    const now = itemsOf(next);
+    const here = now.findIndex((i) => i.key === item.key);
+    const after = now.findIndex((i, n) => n > here && i.isOpen);
+    const before = now.findIndex((i) => i.isOpen && i.key !== item.key);
+    go(followUrl(rb.id, now[after >= 0 ? after : before]?.key || 'end'));
+  };
+
+  return (
+    <div className="follow">
+      <header className="follow-head">
+        <button className="plain" onClick={() => go(`/runbooks/${rb.id}`)}>
+          <X size={16} aria-hidden="true" />
+          Leave step by step
+        </button>
+        <div>
+          <b>{rb.release.title}</b>
+          <span className="small muted">
+            {[rb.release.changeNumber, fmtWindow(rb.release)].filter(Boolean).join(' | ')}
+          </span>
+        </div>
+        <span className="num">
+          {done} of {items.length} finished
+        </span>
+        <div className="meter" aria-hidden="true">
+          <i style={{ transform: `scaleX(${items.length ? done / items.length : 0})` }} />
+        </div>
+      </header>
+      {item ? (
+        <div className="follow-body">
+          <nav className="phases" aria-label="Steps of this part">
+            <h2>
+              {item.phase.number}. {item.phase.title}
+            </h2>
+            <ol>
+              {items.map(
+                (i, n) =>
+                  i.phase.id === item.phase.id && (
+                    <li key={i.key}>
+                      <button aria-current={n === place ? 'step' : undefined} onClick={() => show(n)}>
+                        <StepIcon status={i.status} />
+                        <span>{i.label}</span>
+                      </button>
+                    </li>
+                  ),
+              )}
+            </ol>
+            <NextPart items={items} place={place} show={show} />
+          </nav>
+          <div className="stack">
+            {item.step ? (
+              <OneStep key={item.key} {...{ item, rb, act, editable, onward }} />
+            ) : (
+              <HowDidItGo key={item.key} {...{ item, rb, act, editable, onward }} />
+            )}
+            <div className="row between">
+              <button disabled={!place} onClick={() => show(place - 1)}>
+                <ArrowLeft size={16} aria-hidden="true" />
+                Back
+              </button>
+              <button className="plain" onClick={() => show(place + 1)}>
+                Look at the next step, without finishing this one
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <TheEnd rb={rb} items={items} show={show} />
+      )}
+    </div>
+  );
+}
+
+function NextPart({ items, place, show }) {
+  const next = items.findIndex((i, n) => n > place && i.phase.id !== items[place].phase.id);
+  if (next < 0) return null;
+  return (
+    <button className="next-part small" onClick={() => show(next)}>
+      Then: {items[next].phase.number}. {items[next].phase.title}
+    </button>
+  );
+}
+
+function OneStep({ item, rb, act, editable, onward }) {
+  const { step: s, phase } = item;
+  const { comment, setDraft, setStatus, addPicture } = useStep(s, act);
+  const file = useRef();
+  const target = rb.release.targets.find((t) => t.id === (s.targetId || phase.targetId));
+  const finished = FINISHED.includes(s.status);
+  const isFirst = phase.steps[0] === s;
+  const finish = async (next) => {
+    const rebuilt = await setStatus(next);
+    if (rebuilt && next !== 'failed') onward(rebuilt);
+  };
+  return (
+    <article className={`card-step enter ${s.status}`}>
+      <p className="muted">
+        Step {s.number || s.id} {target && `for ${target.name}`}
+      </p>
+      <h1>{s.title}</h1>
+      {finished && <Signed step={s} timeZone={rb.release.timeZone} />}
+      {isFirst && phase.showDatabase && (
+        <Note title="Database change">
+          <p className="prewrap">{rb.release.database.notes || 'Not described yet'}</p>
+          <p className="prewrap">To reverse: {rb.release.database.rollback || 'Not described yet'}</p>
+        </Note>
+      )}
+      {isFirst && phase.showPlugins && target?.plugins.length > 0 && <Plugins list={target.plugins} />}
+      {isFirst && phase.showVariables && target?.variables.length > 0 && <Variables list={target.variables} />}
+      {s.missing ? (
+        <Note kind="bad" title="There are no steps for this part">
+          <p>Nobody has uploaded a document for it. Get the steps before you go on.</p>
+          <button className="primary" onClick={() => go(`/documents?for=${s.role || ''}`)}>
+            Add the document now
+          </button>
+        </Note>
+      ) : (
+        <StepText step={s} />
+      )}
+      <Proof list={s.proof} />
+      {s.status === 'failed' && (
+        <Note kind="bad" title="This step failed" role="alert">
+          <p>
+            {s.comment} {fmtTime(s.at, rb.release.timeZone)}
+          </p>
+          <p>Stop here and decide with the main deployer: fix it and try again, or roll back.</p>
+          <div className="row">
+            <button onClick={() => setStatus('todo')}>
+              <Undo2 size={16} aria-hidden="true" />
+              Try again
+            </button>
+            {rb.phases.some((p) => p.id === 'rollback') && (
+              <button onClick={() => go(`/runbooks/${rb.id}?part=rollback`)}>Open the rollback steps</button>
+            )}
+            <button className="plain" onClick={() => onward(rb)}>
+              Go on anyway
+            </button>
+          </div>
+        </Note>
+      )}
+      {editable && s.status !== 'failed' && (
+        <footer>
+          <Speak>
+            <textarea
+              rows={2}
+              aria-label="Comment"
+              placeholder="Comment, or what went wrong"
+              value={comment}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+          </Speak>
+          <div className="row">
+            <button className="primary big" onClick={() => finish('done')}>
+              <Check size={18} aria-hidden="true" />
+              Done, next step
+            </button>
+            <button className="danger" onClick={() => finish('failed')}>
+              It failed
+            </button>
+            <button onClick={() => finish('skipped')}>Skip it</button>
+            <input ref={file} type="file" hidden accept="image/png,image/jpeg" onChange={addPicture} />
+            <button className="plain" onClick={() => file.current.click()}>
+              <ImagePlus size={16} aria-hidden="true" />
+              Add picture
+            </button>
+            <AddStep phase={phase} after={s.key} act={act} label="Add a step after this" />
+          </div>
+        </footer>
+      )}
+    </article>
+  );
+}
+
+/** After the steps of one deployment. */
+function HowDidItGo({ item, rb, act, editable, onward }) {
+  const [finish, askNumber] = useFinish(rb, act, onward);
+  const name = rb.release.targets.find((t) => t.id === item.phase.targetId).name;
+  const [first] = item.results;
+  const openSteps = item.phase.steps.filter((s) => ['todo', 'doing'].includes(s.status)).length;
+  const good = async (results) => {
+    const next = await finish({ results });
+    if (next) onward(next);
+  };
+  const notGood = async (e) => {
+    e.preventDefault();
+    const { note, env } = formValues(e.currentTarget);
+    const status = e.nativeEvent.submitter.value;
+    const next = await act('PATCH', `/deployments/${first.targetId}/${env}`, { status, note }, 'Recorded');
+    if (next && status === 'issues') onward(next);
+    else if (next) go(`/runbooks/${rb.id}?part=rollback`);
+  };
+  const states = item.results.map((r) => ({ ...r, ...rb.matrix[r.targetId][r.env] }));
+  const open = states.filter((r) => !isDeployed(r.status));
+  return (
+    <article className="card-step enter">
+      <p className="muted">After the steps of part {item.phase.number}</p>
+      <h1>
+        Is {name} deployed in {item.results.map((r) => r.env).join(' and ')}?
+      </h1>
+      {openSteps > 0 && <State kind="warn">{openSteps} steps of this part are not finished yet.</State>}
+      {states
+        .filter((r) => isDeployed(r.status))
+        .map((r) => (
+          <p key={r.env}>
+            {r.env}: <State id={r.status}>{r.statusLabel}</State>{' '}
+            <span className="muted small">
+              {r.by}, {fmtTime(r.at, rb.release.timeZone)}
+            </span>
+          </p>
+        ))}
+      {askNumber}
+      {editable && open.length > 0 && (
+        <footer>
+          <div className="row">
+            {open.length > 1 && (
+              <button className="primary big" onClick={() => good(open)}>
+                <Check size={18} aria-hidden="true" />
+                Yes, {open.map((r) => r.env).join(' and ')} are successful
+              </button>
+            )}
+            {open.map((r) => (
+              <button key={r.env} className={open.length === 1 ? 'primary big' : ''} onClick={() => good([r])}>
+                {open.length === 1 ? 'Yes, successful' : `Only ${r.env} is successful`}
+              </button>
+            ))}
+          </div>
+          <details>
+            <summary>No, or not completely</summary>
+            <form className="stack tight" onSubmit={notGood}>
+              <Speak>
+                <textarea name="note" required aria-label="What happened" placeholder="What happened?" />
+              </Speak>
+              <div className="row">
+                <select name="env" aria-label="Environment">
+                  {open.map((r) => (
+                    <option key={r.env}>{r.env}</option>
+                  ))}
+                </select>
+                <button value="issues">It works, with issues</button>
+                <button className="danger" value="failed">
+                  It failed, show the rollback steps
+                </button>
+              </div>
+            </form>
+          </details>
+        </footer>
+      )}
+      {!item.isOpen && (
+        <div>
+          <button className="primary" onClick={() => onward(rb)}>
+            Go on
+            <ArrowRight size={16} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </article>
+  );
+}
+
+function TheEnd({ rb, items, show }) {
+  const open = items.filter((i) => i.isOpen);
+  return (
+    <article className={`card-step enter ${open.length ? '' : 'done'}`}>
+      {!open.length && (
+        <span className="big-check" aria-hidden="true">
+          <Check size={34} />
+        </span>
+      )}
+      <h1>{open.length ? `${open.length} steps are still open` : 'Every step has a result'}</h1>
+      <p>
+        {open.length
+          ? 'You reached the end, but some steps were passed over.'
+          : 'Well done. Two things are left: the sign-offs, and closing the runbook with the final result.'}
+      </p>
+      <div className="row">
+        {open.length > 0 && (
+          <button className="primary big" onClick={() => show(items.indexOf(open[0]))}>
+            Go to the first open step
+          </button>
+        )}
+        <button className={open.length ? '' : 'primary big'} onClick={() => go(`/runbooks/${rb.id}?part=signoff`)}>
+          Sign off and close
+        </button>
+        <button onClick={() => go(`/runbooks/${rb.id}`)}>Back to the overview</button>
+      </div>
+    </article>
   );
 }
 
@@ -12957,6 +13869,296 @@ function App() {
 setTheme(getTheme());
 createRoot(document.getElementById('root')).render(<App />);
 
+/web/src/procedures.jsx
+// The procedures a release needs: is each one there, and what to do when it is not.
+import { useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, PenLine, Plus, Trash2 } from 'lucide-react';
+import { Field, Link, State, api, useApp } from './lib.jsx';
+import { Speak } from './speak.jsx';
+
+const WORD = '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+/** A button that opens the file chooser for Word files. */
+export function ChooseWord({ label, onFiles, multiple, primary, disabled }) {
+  const input = useRef();
+  const pick = (e) => {
+    const files = [...e.target.files];
+    e.target.value = ''; // so the same file can be chosen again
+    if (files.length) onFiles(files);
+  };
+  return (
+    <>
+      <input ref={input} type="file" hidden multiple={multiple} accept={WORD} onChange={pick} />
+      <button
+        type="button"
+        className={primary ? 'primary' : ''}
+        disabled={disabled}
+        onClick={() => input.current.click()}
+      >
+        {label}
+      </button>
+    </>
+  );
+}
+
+/** Asks the server which procedures this release needs. Asks again when the services or the changes differ. */
+export function useProcedures({ targets, database }) {
+  const { run } = useApp();
+  const [list, setList] = useState(null);
+  const asked = JSON.stringify({ targets, database });
+  const ask = () => run(() => api('POST', '/runbooks/check', JSON.parse(asked))).then((x) => x && setList(x));
+  useEffect(() => {
+    const timer = setTimeout(ask, 250);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- "ask" only depends on what is asked
+  }, [asked]);
+  return { list, ask };
+}
+
+/** One needed procedure. onChanged runs after a document was added. */
+export function Procedure({ need: n, onChanged }) {
+  const { run, say, canEdit } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const upload = async (files, replaces) => {
+    const form = new FormData();
+    if (replaces) form.append('replaces', replaces);
+    else form.append('role', n.role);
+    for (const file of files) form.append('files', file);
+    setBusy(true);
+    const answer = await run(() => api('POST', '/documents', form));
+    setBusy(false);
+    if (!answer) return;
+    const failed = answer.find((r) => !r.ok);
+    if (failed) say(`${failed.name}: ${failed.error}`, 'bad');
+    else say(`${answer[0].name} is in use now, with ${answer[0].stepCount} steps`);
+    onChanged();
+  };
+  const steps = n.docs.flatMap((d) => d.steps);
+  const tbd = n.docs.reduce((sum, d) => sum + d.tbd, 0);
+  const mistakes = n.problems.filter((p) => p.level === 'stop');
+  const kind = n.state === 'missing' || mistakes.length ? 'bad' : n.state === 'example' ? 'warn' : 'good';
+  const word = {
+    missing: 'No steps yet',
+    example: 'Only the built-in example',
+    ready: mistakes.length ? 'Has a mistake' : 'Steps are ready',
+  }[n.state];
+  const written = n.docs.find((d) => d.written);
+  return (
+    <div className={`need ${kind}`} role={n.state === 'missing' ? 'alert' : undefined}>
+      <div className="what">
+        <div>
+          <b>{n.title}</b>
+          {n.targets.length > 0 && <span className="muted small"> {n.targets.join(', ')}</span>}
+        </div>
+        <State kind={kind}>{word}</State>
+      </div>
+      {n.state === 'missing' && (
+        <p>
+          The app has no steps for this, so the runbook would have a hole here. Upload your Word document, or write the
+          steps now.
+        </p>
+      )}
+      {n.state === 'example' && (
+        <p>You have not given your own document for this. Upload it, or check that the example fits.</p>
+      )}
+      {n.sameMistakeAs ? (
+        <p>
+          The same document and the same mistake as <b>{n.sameMistakeAs}</b>. One fixed file solves both.
+        </p>
+      ) : (
+        mistakes.map((p) => (
+          <p key={p.text}>
+            {p.text} <b>How to fix:</b> {p.fix}
+          </p>
+        ))
+      )}
+      {steps.length > 0 && (
+        <details>
+          <summary className="small">
+            {n.docs.map((d) => d.name).join(', ')}: {steps.length} {steps.length === 1 ? 'step' : 'steps'}
+            {tbd > 0 && `, ${tbd} with TBD`}
+          </summary>
+          <ol className="small">
+            {steps.map((title, i) => (
+              <li key={i}>{title}</li>
+            ))}
+          </ol>
+          {n.docs.map((d) => (
+            <Link key={d.id} className="small" to={`/documents/${d.id}`}>
+              Read {d.name}
+            </Link>
+          ))}
+        </details>
+      )}
+      {canEdit && (kind !== 'good' || written) && !n.sameMistakeAs && (
+        <div className="row">
+          <ChooseWord
+            label={busy ? 'Reading' : mistakes.length ? 'Upload the fixed file' : 'Upload Word file'}
+            primary={kind === 'bad'}
+            disabled={busy}
+            onFiles={(files) => upload(files.slice(0, 1), mistakes[0]?.docs[0].id)}
+          />
+          {(n.state !== 'ready' || written) && (
+            <button type="button" onClick={() => setWriting(true)}>
+              <PenLine size={16} aria-hidden="true" />
+              {written ? 'Change the steps' : 'Write the steps here'}
+            </button>
+          )}
+        </div>
+      )}
+      {writing && (
+        <WriteSteps
+          role={n.role}
+          title={n.roleLabel}
+          docId={written?.id}
+          onClose={() => setWriting(false)}
+          onSaved={onChanged}
+        />
+      )}
+    </div>
+  );
+}
+
+const NEW_STEP = { title: '', where: '', action: '', expected: '', ifNot: '' };
+
+/** A window to type the steps of a procedure. The server keeps them as a Word file. */
+export function WriteSteps({ role, title, docId, onClose, onSaved }) {
+  const { run, message } = useApp();
+  const dialog = useRef();
+  const [steps, setSteps] = useState([NEW_STEP]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    dialog.current.showModal();
+    if (docId) run(() => api('GET', `/documents/${docId}`)).then((doc) => doc?.written && setSteps(doc.written));
+  }, [docId, run]);
+
+  const change = (at, changes) => setSteps((old) => old.map((s, i) => (i === at ? { ...s, ...changes } : s)));
+  const move = (at, by) =>
+    setSteps((old) => {
+      const next = [...old];
+      [next[at], next[at + by]] = [next[at + by], next[at]];
+      return next;
+    });
+  const isEmpty = steps.every((s) => !Object.values(s).some(Boolean));
+  const close = () => {
+    if (isEmpty || confirm('Close without saving these steps?')) onClose();
+  };
+  const save = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    const done = `Saved ${steps.length} steps for ${title}`;
+    const saved = await run(() => api('POST', '/documents/written', { role, steps }), done);
+    setBusy(false);
+    if (!saved) return;
+    onSaved();
+    onClose();
+  };
+  return (
+    <dialog
+      ref={dialog}
+      className="picker write"
+      aria-label={`Steps for ${title}`}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+    >
+      <header>
+        <div>
+          <h2>{title}</h2>
+          <p className="muted small">
+            Write what to do, one step at a time. The steps are saved as a Word file in the documents folder. Never type
+            a password or a token.
+            {/deployment$/.test(role) &&
+              !/^(pre|post)/.test(role) &&
+              ' Write UAT or PROD in the title of a deployment step, so it goes to the right part.'}
+          </p>
+        </div>
+      </header>
+      <form onSubmit={save}>
+        <ol className="write-list">
+          {steps.map((s, i) => (
+            <li key={i} className="enter">
+              <span className="place num">{i + 1}</span>
+              <div className="fields two">
+                <Field label="Title" wide>
+                  <Speak>
+                    <input
+                      required
+                      value={s.title}
+                      placeholder="Run the database script in PROD"
+                      onChange={(e) => change(i, { title: e.target.value })}
+                    />
+                  </Speak>
+                </Field>
+                <Field label="What to do" wide>
+                  <Speak>
+                    <textarea required value={s.action} onChange={(e) => change(i, { action: e.target.value })} />
+                  </Speak>
+                </Field>
+                <Field label="Where (optional)">
+                  <Speak>
+                    <input value={s.where} onChange={(e) => change(i, { where: e.target.value })} />
+                  </Speak>
+                </Field>
+                <Field label="What you should see (optional)">
+                  <Speak>
+                    <input value={s.expected} onChange={(e) => change(i, { expected: e.target.value })} />
+                  </Speak>
+                </Field>
+                <Field label="What to do if it goes wrong (optional)" wide>
+                  <Speak>
+                    <input value={s.ifNot} onChange={(e) => change(i, { ifNot: e.target.value })} />
+                  </Speak>
+                </Field>
+              </div>
+              <div>
+                <button type="button" className="icon" disabled={!i} title="Move up" onClick={() => move(i, -1)}>
+                  <ArrowUp size={16} aria-label={`Move step ${i + 1} up`} />
+                </button>
+                <button
+                  type="button"
+                  className="icon"
+                  disabled={i === steps.length - 1}
+                  title="Move down"
+                  onClick={() => move(i, 1)}
+                >
+                  <ArrowDown size={16} aria-label={`Move step ${i + 1} down`} />
+                </button>
+                <button
+                  type="button"
+                  className="icon"
+                  disabled={steps.length === 1}
+                  title="Remove"
+                  onClick={() => setSteps(steps.filter((_, j) => j !== i))}
+                >
+                  <Trash2 size={16} aria-label={`Remove step ${i + 1}`} />
+                </button>
+              </div>
+            </li>
+          ))}
+        </ol>
+        <footer>
+          <button type="button" onClick={() => setSteps([...steps, NEW_STEP])}>
+            <Plus size={16} aria-hidden="true" />
+            Add a step
+          </button>
+          {message?.kind === 'bad' && <State kind="bad">{message.text}</State>}
+          <div className="row">
+            <button type="button" onClick={close}>
+              Cancel
+            </button>
+            <button className="primary" disabled={busy}>
+              {busy ? 'Saving' : 'Save the steps'}
+            </button>
+          </div>
+        </footer>
+      </form>
+    </dialog>
+  );
+}
+
 /web/src/quick-finish.jsx
 // Finishing work with few clicks: a whole stage, some chosen parts, or everything. Every click can be undone.
 import { useEffect, useRef, useState } from 'react';
@@ -13000,7 +14202,7 @@ function lineOf(rb, label, phase, result) {
 /** The runbook as a few stages, in the order of the work. */
 function stagesOf(rb) {
   const phase = (id) => rb.phases.find((p) => p.id === id);
-  const lines = (when) => rb.phases.filter((p) => p.when === when).map((p) => lineOf(rb, p.title, p));
+  const lines = (when) => rb.phases.filter((p) => p.when === when).map((p) => lineOf(rb, `${p.number}. ${p.title}`, p));
   const deployed = (env, prefix) =>
     rb.release.targets.map((t) => lineOf(rb, t.name, prefix && phase(`${prefix}.${t.id}`), { targetId: t.id, env }));
   const isEarly = (line) => !/^(uat\.|go\/)/.test(line.key);
@@ -13015,8 +14217,11 @@ function stagesOf(rb) {
   ].filter((s) => s.lines.length);
 }
 
-/** Returns finish(work) and the small window it needs when the change number is still missing. */
-export function useFinish(rb, act) {
+/**
+ * Returns finish(work) and the small window it needs when the change number is still missing.
+ * afterNumber runs when the work was finished from that window.
+ */
+export function useFinish(rb, act, afterNumber = () => {}) {
   const { message, say } = useApp();
   const [waiting, setWaiting] = useState(null); // work that waits for the change number
   const dialog = useRef();
@@ -13035,6 +14240,7 @@ export function useFinish(rb, act) {
     }
     const next = await act('POST', '/finish', { ...work, changeNumber }, 'Done. You can undo this.');
     if (next) setWaiting(null);
+    if (next && changeNumber) afterNumber(next);
     return next;
   };
   const askNumber = waiting && (
@@ -13108,8 +14314,9 @@ export function QuickFinish({ rb, act, open }) {
 
   return (
     <Section
-      title="Quick finish"
+      title="Quick finish: record the results"
       about="One click finishes a whole stage. Open a stage to do one service, or tick several and finish them together."
+      id="record"
       className="section quick noprint"
       actions={
         selected.length ? (
@@ -13217,12 +14424,12 @@ function Stage({ stage, chosen, choose, finish, isShown, toggle, openPart }) {
 }
 
 /web/src/release-form.jsx
-// Making a release: read it from Jira and Confluence, check it, build the runbook.
+// Making a release, one question at a time: find it, what is deployed, what changes, the details, check and create.
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
-import { Field, Link, Loaded, Note, Page, Section, Table, api, go, useApp, useLoad } from './lib.jsx';
-import { TimeZoneSelect, myTimeZone } from './time-zone.jsx';
-import { ServicePicker } from './services.jsx';
+import { Field, Link, Loaded, Note, Page, Section, api, go, useApp, useLoad, useUrl } from './lib.jsx';
+import { myTimeZone } from './time-zone.jsx';
+import { useProcedures } from './procedures.jsx';
+import { ReleaseStep, STEPS, Stepper } from './release-steps.jsx';
 
 const NO_SOURCE = {
   jiraKey: '',
@@ -13251,16 +14458,6 @@ const EMPTY_RELEASE = {
   facts: [],
   sources: {},
 };
-const NO_FLAGS = { config: false, secret: false, restart: false };
-const VARIABLE_TYPES = {
-  A: 'A: new, not sensitive',
-  B: 'B: new, sensitive',
-  C: 'C: changed value',
-  D: 'D: renamed or merged',
-  E: 'E: removed',
-};
-const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
-
 // The form is kept while the browser tab is open, so nothing is lost by looking at another page.
 const DRAFT = 'runbook-new-release';
 const readDraft = () => {
@@ -13285,6 +14482,7 @@ export function NewRelease() {
   const [source, setSource] = useState({ ...NO_SOURCE, ...kept.source });
   const [found, setFound] = useState(kept.found || null);
   const [release, setRelease] = useState(kept.release || null);
+  const [step, setStep] = useState(kept.step || 'find');
   const [busy, setBusy] = useState(false);
   const recent = useLoad('/recent');
   const { entries = [], teamPage = '' } = recent.data || {};
@@ -13300,11 +14498,11 @@ export function NewRelease() {
   }, [recent.data]);
   useEffect(() => {
     try {
-      sessionStorage.setItem(DRAFT, JSON.stringify({ source, found, release }));
+      sessionStorage.setItem(DRAFT, JSON.stringify({ source, found, release, step }));
     } catch {
       /* too large to keep */
     }
-  }, [source, found, release]);
+  }, [source, found, release, step]);
 
   // The e-mail stays when another ticket is chosen.
   const use = (entry) => setSource((now) => ({ ...fromEntry(entry), jiraEmail: now.jiraEmail }));
@@ -13324,11 +14522,14 @@ export function NewRelease() {
       setRelease(answer.draft);
       if (answer.jiraEmail) setSource((now) => ({ ...now, jiraEmail: answer.jiraEmail }));
       recent.reload();
+      // Straight to the first question when everything could be read.
+      if (answer.draft && !answer.errors.length) setStep('what');
     }
   };
   const startAgain = () => {
     setFound(null);
     setRelease(null);
+    setStep('find');
     use(entries[0] || { confluenceUrl: teamPage });
   };
   const forget = async () => {
@@ -13358,107 +14559,117 @@ export function NewRelease() {
     <Page
       title="New release"
       back={<Link to="/">Releases</Link>}
+      about="Answer a few questions. The app then puts the whole runbook together."
       actions={(found || release) && <button onClick={startAgain}>Start again</button>}
     >
-      <Section title="1. Find the release" about="What you enter is remembered for next time.">
-        {entries.length > 1 && (
-          <div className="recent">
-            <span className="small muted">Used before:</span>
-            {entries.slice(0, 5).map((e) => (
-              <button key={e.at} type="button" className="chip" title={e.title} onClick={() => use(e)}>
-                {[e.jiraKey, e.query].filter(Boolean).join(', ') || `Page ${e.confluenceUrl}`}
+      <Wizard first="find" release={release} setRelease={setRelease} step={step} setStep={setStep} onSave={create}>
+        <Section title="Which release is it?" about="What you enter is remembered for next time.">
+          {entries.length > 1 && (
+            <div className="recent">
+              <span className="small muted">Used before:</span>
+              {entries.slice(0, 5).map((e) => (
+                <button key={e.at} type="button" className="chip" title={e.title} onClick={() => use(e)}>
+                  {[e.jiraKey, e.query].filter(Boolean).join(', ') || `Page ${e.confluenceUrl}`}
+                </button>
+              ))}
+              <button type="button" className="plain small" onClick={forget}>
+                Clear
               </button>
-            ))}
-            <button type="button" className="plain small" onClick={forget}>
-              Clear
+            </div>
+          )}
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              read();
+            }}
+          >
+            <div className="fields fill">
+              <Field label="Jira ticket number (RFP)" hint={status.jiraAddress && `From ${status.jiraAddress}`}>
+                {input('jiraKey', { placeholder: 'ABC-12345' })}
+              </Field>
+              {status.jiraNeedsEmail && (
+                <Field label="Jira e-mail" hint="Of the person who made the Jira token. Kept when it works.">
+                  {input('jiraEmail', { type: 'email', placeholder: 'first.last@company.com' })}
+                </Field>
+              )}
+              <Field
+                label="Confluence page number"
+                hint={status.confluenceAddress && `From ${status.confluenceAddress}. A page link works too.`}
+              >
+                {input('confluenceUrl', { placeholder: '123456789' })}
+              </Field>
+              <Field label="Text to look for on the page" hint="A title or a date, such as December 29">
+                {input('query')}
+              </Field>
+              <Field label="Stop at this text (optional)" hint="Only needed when the text above is not a title">
+                {input('endText')}
+              </Field>
+            </div>
+            <details open={!!mustPaste}>
+              <summary>Paste the curl answers instead</summary>
+              <div className="fields two">
+                <Field label="Jira answer (JSON)" hint="Several tickets can be pasted, one after another">
+                  {area('jiraText')}
+                </Field>
+                <Field
+                  label="Confluence answer (JSON or HTML)"
+                  hint="From /rest/api/content/PAGE_ID?expand=body.storage,version"
+                >
+                  {area('confluenceText')}
+                </Field>
+              </div>
+            </details>
+            <div className="row">
+              <button className="primary" disabled={busy}>
+                {busy ? 'Reading' : 'Read the release'}
+              </button>
+              {!release && (
+                <button type="button" className="plain" onClick={() => (setRelease(EMPTY_RELEASE), setStep('what'))}>
+                  Fill it in by hand
+                </button>
+              )}
+            </div>
+          </form>
+        </Section>
+
+        {found?.errors.map((e) => (
+          <Note key={e.source + e.message} kind="bad" title={e.source} role="alert">
+            {e.message}
+          </Note>
+        ))}
+        {found?.sections.length > 0 && (
+          <Section>
+            <Field label="Part of the Confluence page">
+              <select value={found.sectionId ?? ''} onChange={(e) => read(e.target.value)}>
+                <option value="" disabled>
+                  Choose a part
+                </option>
+                {found.sectionId === 'text' && <option value="text">Text found: {source.query}</option>}
+                {found.sections.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {found.sectionText && (
+              <details>
+                <summary>Show the text that was read</summary>
+                <p className="small prewrap">{found.sectionText}</p>
+              </details>
+            )}
+          </Section>
+        )}
+        {release && (
+          <div>
+            <button className="primary" onClick={() => setStep('what')}>
+              Continue with what was found
             </button>
           </div>
         )}
-        <form
-          className="stack"
-          onSubmit={(e) => {
-            e.preventDefault();
-            read();
-          }}
-        >
-          <div className="fields fill">
-            <Field label="Jira ticket number (RFP)" hint={status.jiraAddress && `From ${status.jiraAddress}`}>
-              {input('jiraKey', { placeholder: 'ABC-12345' })}
-            </Field>
-            {status.jiraNeedsEmail && (
-              <Field label="Jira e-mail" hint="Of the person who made the Jira token. Kept when it works.">
-                {input('jiraEmail', { type: 'email', placeholder: 'first.last@company.com' })}
-              </Field>
-            )}
-            <Field
-              label="Confluence page number"
-              hint={status.confluenceAddress && `From ${status.confluenceAddress}. A page link works too.`}
-            >
-              {input('confluenceUrl', { placeholder: '123456789' })}
-            </Field>
-            <Field label="Text to look for on the page" hint="A title or a date, such as December 29">
-              {input('query')}
-            </Field>
-            <Field label="Stop at this text (optional)" hint="Only needed when the text above is not a title">
-              {input('endText')}
-            </Field>
-          </div>
-          <details open={!!mustPaste}>
-            <summary>Paste the curl answers instead</summary>
-            <div className="fields two">
-              <Field label="Jira answer (JSON)" hint="Several tickets can be pasted, one after another">
-                {area('jiraText')}
-              </Field>
-              <Field
-                label="Confluence answer (JSON or HTML)"
-                hint="From /rest/api/content/PAGE_ID?expand=body.storage,version"
-              >
-                {area('confluenceText')}
-              </Field>
-            </div>
-          </details>
-          <div className="row">
-            <button className="primary" disabled={busy}>
-              {busy ? 'Reading' : 'Read the release'}
-            </button>
-            {!release && (
-              <button type="button" className="plain" onClick={() => setRelease(EMPTY_RELEASE)}>
-                Fill it in by hand
-              </button>
-            )}
-          </div>
-        </form>
-      </Section>
-
-      {found?.errors.map((e) => (
-        <Note key={e.source + e.message} kind="bad" title={e.source} role="alert">
-          {e.message}
-        </Note>
-      ))}
-      {found?.sections.length > 0 && (
-        <Section>
-          <Field label="Part of the Confluence page">
-            <select value={found.sectionId ?? ''} onChange={(e) => read(e.target.value)}>
-              <option value="" disabled>
-                Choose a part
-              </option>
-              {found.sectionId === 'text' && <option value="text">Text found: {source.query}</option>}
-              {found.sections.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.title}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {found.sectionText && (
-            <details>
-              <summary>Show the text that was read</summary>
-              <p className="small prewrap">{found.sectionText}</p>
-            </details>
-          )}
-        </Section>
-      )}
-      {found?.warnings.length > 0 && (
+      </Wizard>
+      {['find', 'what'].includes(step) && found?.warnings.length > 0 && (
         <Note kind="warn" title="Please check">
           <ul>
             {found.warnings.map((w) => (
@@ -13467,8 +14678,67 @@ export function NewRelease() {
           </ul>
         </Note>
       )}
-      {release && <ReleaseForm release={release} setRelease={setRelease} label="Build the runbook" onSave={create} />}
     </Page>
+  );
+}
+
+/** The questions, with the list of them on top. The children are the extra first question of a new release. */
+function Wizard({ first, release, setRelease, step, setStep, onSave, saveLabel = 'Create the runbook', children }) {
+  const steps = first ? [[first, 'Find the release'], ...STEPS] : STEPS;
+  const ids = steps.map(([id]) => id);
+  const now = release && ids.includes(step) ? step : ids[0];
+  const go = (id) => {
+    setStep(id);
+    scrollTo(0, 0);
+  };
+  return (
+    <>
+      <Stepper steps={steps} now={now} go={release ? go : undefined} />
+      <div key={now} className="stack enter">
+        {now === first ? (
+          children
+        ) : (
+          <Questions
+            step={now}
+            release={release}
+            setRelease={setRelease}
+            go={go}
+            back={ids[ids.indexOf(now) - 1]}
+            next={ids[ids.indexOf(now) + 1]}
+            onSave={onSave}
+            saveLabel={saveLabel}
+          />
+        )}
+      </div>
+    </>
+  );
+}
+
+function Questions({ back, next, onSave, saveLabel, ...rest }) {
+  const procedures = useProcedures(rest.release);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    await onSave();
+    setBusy(false);
+  };
+  return (
+    <>
+      <ReleaseStep {...rest} procedures={procedures} />
+      <div className="row wizard-foot">
+        {back && <button onClick={() => rest.go(back)}>Back</button>}
+        {next && (
+          <button className="primary" onClick={() => rest.go(next)}>
+            Continue
+          </button>
+        )}
+        {(!next || saveLabel !== 'Create the runbook') && (
+          <button className={next ? '' : 'primary'} disabled={busy} onClick={save}>
+            {busy ? 'Working' : saveLabel}
+          </button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -13480,6 +14750,8 @@ export function EditRelease({ id }) {
 function EditForm({ rb }) {
   const { run } = useApp();
   const [release, setRelease] = useState({ ...EMPTY_RELEASE, ...rb.release });
+  // A button such as "Fix this" opens the right question.
+  const [step, setStep] = useState(useUrl().searchParams.get('step') || 'what');
   const save = async () => {
     if (await run(() => api('PUT', `/runbooks/${rb.id}/release`, release), 'Runbook rebuilt')) go(`/runbooks/${rb.id}`);
   };
@@ -13489,31 +14761,85 @@ function EditForm({ rb }) {
       back={<Link to={`/runbooks/${rb.id}`}>{rb.release.title}</Link>}
       about="Saving rebuilds the steps from the current procedures. Finished steps stay finished."
     >
-      <ReleaseForm release={release} setRelease={setRelease} label="Save and rebuild" onSave={save} />
+      <Wizard
+        release={release}
+        setRelease={setRelease}
+        step={step}
+        setStep={setStep}
+        onSave={save}
+        saveLabel="Save and rebuild"
+      />
     </Page>
   );
 }
 
-function ReleaseForm({ release: r, setRelease, onSave, label }) {
-  const services = useLoad('/catalog');
-  const [busy, setBusy] = useState(false);
-  const set = (changes) => setRelease({ ...r, ...changes });
-  const text = (key, rest) => <input value={r[key] || ''} onChange={(e) => set({ [key]: e.target.value })} {...rest} />;
-  const date = (key) => (
-    <input
-      type="date"
-      value={r.dates[key] || ''}
-      onChange={(e) => set({ dates: { ...r.dates, [key]: e.target.value } })}
-    />
-  );
-  const setDatabase = (changes) => set({ database: { ...r.database, ...changes } });
+/web/src/release-steps.jsx
+// The questions of the release form. Each one is a screen of its own.
+import { useState } from 'react';
+import { Check } from 'lucide-react';
+import { Field, Note, Section, State, fmtDate, fmtWindow, useLoad } from './lib.jsx';
+import { TimeZoneSelect, myTimeZone } from './time-zone.jsx';
+import { ServicePicker } from './services.jsx';
+import { Procedure } from './procedures.jsx';
+import { Speak } from './speak.jsx';
+import { Evidence, Target, Variables } from './release-target.jsx';
 
-  const setTarget = (index, target) => set({ targets: r.targets.map((t, i) => (i === index ? target : t)) });
-  const removeTarget = (index) => set({ targets: r.targets.filter((_, i) => i !== index) });
-  const moveTarget = (index, by) => {
+export const STEPS = [
+  ['what', 'What is deployed'],
+  ['changes', 'Vault, configuration, database'],
+  ['details', 'Change number, window, people'],
+  ['check', 'Check and create'],
+];
+const NO_FLAGS = { config: false, secret: false, restart: false };
+
+/** The list of questions on top. The ones that were passed show a check mark. */
+export function Stepper({ steps, now, go }) {
+  const at = steps.findIndex(([id]) => id === now);
+  return (
+    <ol className="stepper" style={{ '--count': steps.length, '--at': at }}>
+      {steps.map(([id, label], i) => (
+        <li key={id} className={i < at ? 'passed' : ''}>
+          <button
+            type="button"
+            disabled={!go}
+            aria-current={i === at ? 'step' : undefined}
+            onClick={go && (() => go(id))}
+          >
+            <span className="place num">{i < at ? <Check size={15} aria-label="Done" /> : i + 1}</span>
+            {label}
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function ReleaseStep({ step, ...rest }) {
+  const Screen = { what: What, changes: Changes, details: Details, check: CheckAll }[step];
+  return <Screen {...rest} />;
+}
+
+/** "RHDH and 4 services" */
+function whatText(targets) {
+  const services = targets.filter((t) => t.kind !== 'rhdh').length;
+  return (
+    [
+      services && `${services} ${services === 1 ? 'service' : 'services'}`,
+      targets.length > services && 'RHDH (Orion portal)',
+    ]
+      .filter(Boolean)
+      .join(' and ') || 'Nothing is chosen yet'
+  );
+}
+
+// ---- 1. What is deployed
+function What({ release: r, setRelease }) {
+  const services = useLoad('/catalog');
+  const setTargets = (targets) => setRelease({ ...r, targets });
+  const move = (index, by) => {
     const targets = [...r.targets];
     [targets[index], targets[index + by]] = [targets[index + by], targets[index]];
-    set({ targets });
+    setTargets(targets);
   };
   const newTarget = (id) => {
     const { name, kind } = services.data.find((c) => c.id === id);
@@ -13533,19 +14859,215 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
     };
   };
   // A service that stays chosen keeps everything that was entered for it.
-  const chooseTargets = (ids) => set({ targets: ids.map((id) => r.targets.find((t) => t.id === id) || newTarget(id)) });
-  const save = async () => {
-    setBusy(true);
-    await onSave();
-    setBusy(false);
+  const choose = (ids) => setTargets(ids.map((id) => r.targets.find((t) => t.id === id) || newTarget(id)));
+  return (
+    <Section
+      title="What is being deployed?"
+      about={`${whatText(r.targets)}. They are deployed in this order.`}
+      actions={
+        services.data && <ServicePicker services={services.data} chosen={r.targets.map((t) => t.id)} onDone={choose} />
+      }
+    >
+      {!r.targets.length && (
+        <Note kind="warn" title="Nothing is chosen yet">
+          Choose RHDH, one or more services, or both.
+        </Note>
+      )}
+      {r.targets.map((t, i) => (
+        <Target
+          key={t.id}
+          target={t}
+          place={i + 1}
+          set={(next) => setTargets(r.targets.map((x, j) => (j === i ? next : x)))}
+          remove={() => setTargets(r.targets.filter((_, j) => j !== i))}
+          up={i > 0 && (() => move(i, -1))}
+          down={i < r.targets.length - 1 && (() => move(i, 1))}
+        />
+      ))}
+    </Section>
+  );
+}
+
+// ---- 2. Vault, configuration, database
+const KINDS = {
+  secret: { title: 'Does a Vault secret change?', about: 'A token, password or key that is new or gets a new value.' },
+  config: { title: 'Does the configuration change?', about: 'A URL, a ConfigMap value or another setting.' },
+};
+const isKind = { secret: (v) => v.sensitive, config: (v) => !v.sensitive };
+const changesIn = (t, kind) => t.flags[kind] || t.variables.some(isKind[kind]);
+
+function Question({ title, about, answer, onAnswer, children }) {
+  return (
+    <section className={`section question ${answer ? 'yes' : ''}`}>
+      <header>
+        <div>
+          <h2>{title}</h2>
+          <p className="muted small">{about}</p>
+        </div>
+        <div className="yesno" role="group" aria-label={title}>
+          {[
+            [true, 'Yes'],
+            [false, 'No'],
+          ].map(([value, label]) => (
+            <button key={label} type="button" aria-pressed={answer === value} onClick={() => onAnswer(value)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function Changes({ release: r, setRelease, procedures }) {
+  const [asked, setAsked] = useState({}); // "Yes" was clicked, and no service is chosen yet
+  const { list, ask } = procedures;
+  const needs = (test) => (list || []).filter((n) => test(n.id));
+  const setTarget = (target) => setRelease({ ...r, targets: r.targets.map((t) => (t.id === target.id ? target : t)) });
+  const setKind = (t, kind, yes) => ({
+    ...t,
+    flags: { ...t.flags, [kind]: yes },
+    variables: yes ? t.variables : t.variables.filter((v) => !isKind[kind](v)),
+  });
+  const answer = (kind, yes) => {
+    const listed = r.targets.some((t) => t.variables.some(isKind[kind]));
+    if (!yes && listed && !confirm('The names you listed for this are removed. Continue?')) return;
+    setAsked({ ...asked, [kind]: yes });
+    const only = r.targets.length === 1;
+    if (!yes || only) setRelease({ ...r, targets: r.targets.map((t) => setKind(t, kind, yes)) });
   };
+  const setDatabase = (changes) => setRelease({ ...r, database: { ...r.database, ...changes } });
+  const changed = r.targets.filter((t) => changesIn(t, 'secret') || changesIn(t, 'config'));
+  const said = r.targets.flatMap((t) => t.evidence);
 
   return (
     <>
-      <Section title="2. Check the release details">
+      {said.length > 0 && (
+        <Section>
+          <Evidence list={said} />
+        </Section>
+      )}
+      {Object.entries(KINDS).map(([kind, { title, about }]) => {
+        const chosen = r.targets.filter((t) => changesIn(t, kind));
+        const yes = chosen.length > 0 || !!asked[kind];
+        return (
+          <Question key={kind} title={title} about={about} answer={yes} onAnswer={(value) => answer(kind, value)}>
+            {yes && (
+              <div className="body enter">
+                <div className="row" role="group" aria-label="For which services">
+                  <span className="small muted">For which ones?</span>
+                  {r.targets.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className="chip"
+                      aria-pressed={changesIn(t, kind)}
+                      onClick={() => setTarget(setKind(t, kind, !changesIn(t, kind)))}
+                    >
+                      {t.name}
+                    </button>
+                  ))}
+                </div>
+                {!chosen.length && <State kind="warn">Choose at least one.</State>}
+                {needs((id) => (kind === 'secret' ? id === 'vault' : id.startsWith('config.'))).map((n) => (
+                  <Procedure key={n.id} need={n} onChanged={ask} />
+                ))}
+              </div>
+            )}
+          </Question>
+        );
+      })}
+      {changed.length > 0 && (
+        <Section>
+          {changed.map((t) => (
+            <Variables key={t.id} target={t} change={(changes) => setTarget({ ...t, ...changes })} />
+          ))}
+        </Section>
+      )}
+      <Question
+        title="Does a database change?"
+        about="A new table or column, a script, or changed data."
+        answer={r.database.needed}
+        onAnswer={(needed) => setDatabase({ needed })}
+      >
+        {(r.database.needed || r.database.evidence?.length > 0) && (
+          <div className="body enter">
+            <Evidence list={r.database.evidence} />
+            {r.database.needed && (
+              <>
+                <div className="fields two">
+                  <Field label="What changes, and where the script is">
+                    <Speak>
+                      <textarea value={r.database.notes} onChange={(e) => setDatabase({ notes: e.target.value })} />
+                    </Speak>
+                  </Field>
+                  <Field label="How to reverse it">
+                    <Speak>
+                      <textarea
+                        value={r.database.rollback}
+                        onChange={(e) => setDatabase({ rollback: e.target.value })}
+                      />
+                    </Speak>
+                  </Field>
+                </div>
+                {needs((id) => id === 'database').map((n) => (
+                  <Procedure key={n.id} need={n} onChanged={ask} />
+                ))}
+              </>
+            )}
+          </div>
+        )}
+      </Question>
+    </>
+  );
+}
+
+// ---- 3. Change number, window, people
+function Details({ release: r, setRelease }) {
+  const set = (changes) => setRelease({ ...r, ...changes });
+  const text = (key, rest) => <input value={r[key] || ''} onChange={(e) => set({ [key]: e.target.value })} {...rest} />;
+  const date = (key) => (
+    <input
+      type="date"
+      value={r.dates[key] || ''}
+      onChange={(e) => set({ dates: { ...r.dates, [key]: e.target.value } })}
+    />
+  );
+  return (
+    <>
+      <Section title="When, and with which change number?">
+        <div className="fields">
+          <Field label="Change number" hint="You can add it later. PROD needs it.">
+            {text('changeNumber', { placeholder: 'CHG0012345' })}
+          </Field>
+          <Field label="Change window start">{text('windowStart', { type: 'datetime-local' })}</Field>
+          <Field label="Change window end">{text('windowEnd', { type: 'datetime-local' })}</Field>
+          <Field label="Time zone">
+            <TimeZoneSelect value={r.timeZone || myTimeZone()} onChange={(timeZone) => set({ timeZone })} />
+          </Field>
+          <Field label="UAT date">{date('uat')}</Field>
+          <Field label="PROD date">{date('prod')}</Field>
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={r.downtime} onChange={(e) => set({ downtime: e.target.checked })} />
+          Users will notice downtime
+        </label>
+      </Section>
+      <Section title="Who deploys?">
+        <div className="fields">
+          <Field label="Main deployer">
+            <Speak>{text('deployer')}</Speak>
+          </Field>
+          <Field label="Secondary deployer">
+            <Speak>{text('secondDeployer')}</Speak>
+          </Field>
+        </div>
+      </Section>
+      <Section title="About the release">
         <div className="fields">
           <Field label="Release name" wide>
-            {text('title', { required: true })}
+            <Speak>{text('title')}</Speak>
           </Field>
           <Field label="Type">
             <select value={r.type} onChange={(e) => set({ type: e.target.value })}>
@@ -13555,17 +15077,7 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
             </select>
           </Field>
           <Field label="Release ticket">{text('jiraKey')}</Field>
-          <Field label="Change number">{text('changeNumber', { placeholder: 'CHG0012345' })}</Field>
           <Field label="Release branch">{text('branch')}</Field>
-          <Field label="Main deployer">{text('deployer')}</Field>
-          <Field label="Secondary deployer">{text('secondDeployer')}</Field>
-          <Field label="UAT date">{date('uat')}</Field>
-          <Field label="PROD date">{date('prod')}</Field>
-          <Field label="Change window start">{text('windowStart', { type: 'datetime-local' })}</Field>
-          <Field label="Change window end">{text('windowEnd', { type: 'datetime-local' })}</Field>
-          <Field label="Time zone">
-            <TimeZoneSelect value={r.timeZone || myTimeZone()} onChange={(timeZone) => set({ timeZone })} />
-          </Field>
           {r.clusters.map((c, i) => (
             <Field key={i} label={`${c.env} cluster`}>
               <input
@@ -13577,79 +15089,136 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
             </Field>
           ))}
           <Field label="Overview" wide>
-            <textarea value={r.overview || ''} onChange={(e) => set({ overview: e.target.value })} />
+            <Speak>
+              <textarea value={r.overview || ''} onChange={(e) => set({ overview: e.target.value })} />
+            </Speak>
           </Field>
           <Field
             label="Checks after the deployment, one on each line"
             hint="These are added to the post-deployment steps"
             wide
           >
-            <textarea
-              value={r.validation.join('\n')}
-              onChange={(e) => set({ validation: e.target.value.split('\n') })}
-            />
+            <Speak>
+              <textarea
+                value={r.validation.join('\n')}
+                onChange={(e) => set({ validation: e.target.value.split('\n') })}
+              />
+            </Speak>
           </Field>
         </div>
-        <label className="check">
-          <input type="checkbox" checked={r.downtime} onChange={(e) => set({ downtime: e.target.checked })} />
-          Users will notice downtime
-        </label>
       </Section>
-
-      <Section
-        title={`3. What is deployed (${r.targets.length})`}
-        about="In this order. Open a row to tick what has to change and list the names."
-        actions={
-          services.data && (
-            <ServicePicker services={services.data} chosen={r.targets.map((t) => t.id)} onDone={chooseTargets} />
-          )
-        }
-      >
-        {!r.targets.length && <Note kind="warn">Nothing is chosen yet.</Note>}
-        {r.targets.map((t, i) => (
-          <Target
-            key={t.id}
-            target={t}
-            place={i + 1}
-            set={(next) => setTarget(i, next)}
-            remove={() => removeTarget(i)}
-            up={i > 0 && (() => moveTarget(i, -1))}
-            down={i < r.targets.length - 1 && (() => moveTarget(i, 1))}
-          />
-        ))}
-      </Section>
-
-      <Section title="4. Database">
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={r.database.needed}
-            onChange={(e) => setDatabase({ needed: e.target.checked })}
-          />
-          This release changes a database
-        </label>
-        <Evidence list={r.database.evidence} />
-        {r.database.needed && (
-          <div className="fields two">
-            <Field label="What changes, and where the script is">
-              <textarea value={r.database.notes} onChange={(e) => setDatabase({ notes: e.target.value })} />
-            </Field>
-            <Field label="How to reverse it">
-              <textarea value={r.database.rollback} onChange={(e) => setDatabase({ rollback: e.target.value })} />
-            </Field>
-          </div>
-        )}
-      </Section>
-      <div>
-        <button className="primary" disabled={busy} onClick={save}>
-          {busy ? 'Working' : label}
-        </button>
-      </div>
     </>
   );
 }
 
-function Evidence({ list }) {
+// ---- 4. Check and create
+/** [text, the question where it is answered] */
+function stillMissing(r) {
+  const flagged = r.targets.filter((t) => t.flags.secret || t.flags.config);
+  return [
+    !r.targets.length && ['Nothing is chosen to deploy', 'what'],
+    !r.title && ['The release has no name', 'details'],
+    !r.changeNumber && ['The change number is not entered', 'details'],
+    !(r.windowStart && r.windowEnd) && ['The change window has no start and end', 'details'],
+    !r.dates.prod && ['The PROD date is not set', 'details'],
+    !r.deployer && ['Nobody is named as the main deployer', 'details'],
+    !r.secondDeployer && ['Nobody is named as the secondary deployer', 'details'],
+    ...flagged
+      .filter((t) => !t.variables.length)
+      .map((t) => [`${t.name}: a change was answered with Yes, but no names are listed`, 'changes']),
+    r.database.needed && !r.database.rollback && ['It is not written how to reverse the database change', 'changes'],
+  ].filter(Boolean);
+}
+
+function CheckAll({ release: r, go, procedures }) {
+  const { list, ask } = procedures;
+  const open = stillMissing(r);
+  const forKind = (kind) => r.targets.filter((t) => changesIn(t, kind)).map((t) => t.name);
+  const yesNo = (names) => (names.length ? `Yes: ${names.join(', ')}` : 'No');
+  const facts = [
+    ['Deployed', whatText(r.targets), 'what'],
+    ['Vault secret change', yesNo(forKind('secret')), 'changes'],
+    ['Configuration change', yesNo(forKind('config')), 'changes'],
+    ['Database change', r.database.needed ? 'Yes' : 'No', 'changes'],
+    ['Change number', r.changeNumber || 'Not entered', 'details'],
+    ['Change window', fmtWindow({ ...r, timeZone: r.timeZone || myTimeZone() }) || 'Not set', 'details'],
+    ['PROD date', fmtDate(r.dates.prod) || 'Not set', 'details'],
+    ['Downtime', r.downtime ? 'Yes' : 'No', 'details'],
+    ['Main deployer', r.deployer || 'Not named', 'details'],
+    ['Secondary deployer', r.secondDeployer || 'Not named', 'details'],
+  ];
+  const isBad = (n) => n.state === 'missing' || (!n.sameMistakeAs && n.problems.some((p) => p.level === 'stop'));
+  const holes = (list || []).filter(isBad);
+  const others = (list || []).filter((n) => !holes.includes(n));
+  return (
+    <>
+      {holes.length > 0 && (
+        <Section
+          className="section alarm"
+          title={
+            holes.length === 1
+              ? 'One procedure is missing or has a mistake'
+              : `${holes.length} procedures are missing or have a mistake`
+          }
+          about="Fix it here now. You can still create the runbook, but then it has a hole in this place."
+        >
+          {holes.map((n) => (
+            <Procedure key={n.id} need={n} onChanged={ask} />
+          ))}
+        </Section>
+      )}
+      <Section title="What goes into the runbook">
+        <dl className="review">
+          {facts.map(([label, value, where]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+              <button type="button" className="plain small" aria-label={`Change: ${label}`} onClick={() => go(where)}>
+                Change
+              </button>
+            </div>
+          ))}
+        </dl>
+      </Section>
+      {open.length > 0 && (
+        <Section title="Still open" about="You can create the runbook now and add these later.">
+          <ul className="gaps">
+            {open.map(([text, where]) => (
+              <li key={text}>
+                <State kind="warn">{text}</State>
+                <button type="button" className="plain small" onClick={() => go(where)}>
+                  Fill this in
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+      <Section title="Your procedures" about="The steps of the runbook come from these documents.">
+        {others.map((n) => (
+          <Procedure key={n.id} need={n} onChanged={ask} />
+        ))}
+      </Section>
+    </>
+  );
+}
+
+/web/src/release-target.jsx
+// One service, or RHDH, in the release form.
+import { useState } from 'react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
+import { Field, Table } from './lib.jsx';
+
+const VARIABLE_TYPES = {
+  A: 'A: new, not sensitive',
+  B: 'B: new, sensitive',
+  C: 'C: changed value',
+  D: 'D: renamed or merged',
+  E: 'E: removed',
+};
+const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
+
+export function Evidence({ list }) {
   if (!list?.length) return null;
   return (
     <details>
@@ -13671,8 +15240,8 @@ const RemoveButton = ({ label, onClick }) => (
   </button>
 );
 
-/** One service, or RHDH, with its build, plugins and variables. */
-function Target({ target: t, place, set, remove, up, down }) {
+/** One service, or RHDH, with its build and plugins. Its settings and secrets are asked in the next part. */
+export function Target({ target: t, place, set, remove, up, down }) {
   const [open, setOpen] = useState(false);
   const change = (changes) => set({ ...t, ...changes });
   const changeRow = (listName, index, changes) =>
@@ -13697,7 +15266,6 @@ function Target({ target: t, place, set, remove, up, down }) {
     count(t.plugins, 'plugin', 'plugins'),
     count(t.variables, 'variable', 'variables'),
   ].filter(Boolean);
-  const showVariables = t.flags.config || t.flags.secret || t.variables.length > 0;
   return (
     <div className="target">
       <header>
@@ -13741,11 +15309,7 @@ function Target({ target: t, place, set, remove, up, down }) {
             <Field label="Branch">
               <input value={t.branch} onChange={(e) => change({ branch: e.target.value })} />
             </Field>
-            <div className="row flags">
-              {flag('config', 'URL or ConfigMap change')}
-              {flag('secret', 'Vault secret change')}
-              {flag('restart', 'Restart needed')}
-            </div>
+            <div className="row flags">{flag('restart', 'Restart needed')}</div>
           </div>
           <Evidence list={t.evidence} />
           {t.kind === 'rhdh' && (
@@ -13780,43 +15344,43 @@ function Target({ target: t, place, set, remove, up, down }) {
               </div>
             </div>
           )}
-          {showVariables && (
-            <div className="stack tight">
-              <h4>Variables</h4>
-              <p className="small muted">Never type the value of a secret here. Its name is enough.</p>
-              {t.variables.length > 0 && (
-                <Table columns={['Name', 'Type', 'Sensitive', 'Old name', ...ENVS, '']} className="inputs">
-                  {t.variables.map((v, i) => (
-                    <Variable
-                      key={i}
-                      n={i + 1}
-                      variable={v}
-                      change={(changes) => changeRow('variables', i, changes)}
-                      remove={() => removeRow('variables', i)}
-                    />
-                  ))}
-                </Table>
-              )}
-              <div className="row">
-                <button
-                  onClick={() =>
-                    change({ variables: [...t.variables, { name: '', type: 'A', sensitive: false, values: {} }] })
-                  }
-                >
-                  Add a setting
-                </button>
-                <button
-                  onClick={() =>
-                    change({ variables: [...t.variables, { name: '', type: 'B', sensitive: true, values: {} }] })
-                  }
-                >
-                  Add a secret
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The names of the settings and secrets that change for one service. */
+export function Variables({ target: t, change }) {
+  const changeRow = (index, changes) =>
+    change({ variables: t.variables.map((x, i) => (i === index ? { ...x, ...changes } : x)) });
+  const add = (type) =>
+    change({ variables: [...t.variables, { name: '', type, sensitive: type === 'B', values: {} }] });
+  return (
+    <div className="stack tight">
+      <h4>Which names change for {t.name}?</h4>
+      <p className="small muted">Never type the value of a secret here. Its name is enough.</p>
+      {t.variables.length > 0 && (
+        <Table columns={['Name', 'Type', 'Sensitive', 'Old name', ...ENVS, '']} className="inputs">
+          {t.variables.map((v, i) => (
+            <Variable
+              key={i}
+              n={i + 1}
+              variable={v}
+              change={(changes) => changeRow(i, changes)}
+              remove={() => change({ variables: t.variables.filter((_, j) => j !== i) })}
+            />
+          ))}
+        </Table>
+      )}
+      <div className="row">
+        <button type="button" onClick={() => add('A')}>
+          Add a setting
+        </button>
+        <button type="button" onClick={() => add('B')}>
+          Add a secret
+        </button>
+      </div>
     </div>
   );
 }
@@ -13880,7 +15444,7 @@ function Variable({ variable: v, n, change, remove }) {
 
 /web/src/releases.jsx
 import { useState } from 'react';
-import { Empty, Link, Loaded, Page, Section, State, Table, fmtDate, useApp, useLoad } from './lib.jsx';
+import { Empty, Link, Loaded, Note, Page, Section, State, Table, fmtDate, useApp, useLoad } from './lib.jsx';
 
 const Missing = ({ children }) => <span className="muted">{children}</span>;
 
@@ -13938,6 +15502,7 @@ export function Releases() {
               </Section>
             );
           }
+          const toRecord = all.filter((r) => r.needsRecord);
           const words = find.toLowerCase();
           const rows = all
             .filter((r) => show === 'all' || (show === 'closed') === (r.status === 'closed'))
@@ -13952,38 +15517,52 @@ export function Releases() {
             ['all', 'All'],
           ];
           return (
-            <Section flush>
-              <div className="toolbar">
-                <div className="tabs" role="group" aria-label="Which releases">
-                  {tabs.map(([id, label]) => (
-                    <button key={id} aria-pressed={show === id} onClick={() => setShow(id)}>
-                      {label}
-                    </button>
-                  ))}
+            <>
+              {toRecord.length > 0 && (
+                <Note title="Downloaded, and the results are not recorded yet">
+                  <ul>
+                    {toRecord.map((r) => (
+                      <li key={r.id}>
+                        <Link to={`/runbooks/${r.id}#record`}>{r.title}</Link>: {r.progress.done} of {r.progress.total}{' '}
+                        steps
+                      </li>
+                    ))}
+                  </ul>
+                </Note>
+              )}
+              <Section flush>
+                <div className="toolbar">
+                  <div className="tabs" role="group" aria-label="Which releases">
+                    {tabs.map(([id, label]) => (
+                      <button key={id} aria-pressed={show === id} onClick={() => setShow(id)}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="search"
+                    aria-label="Find a release"
+                    placeholder="Find by name, ticket, change or service"
+                    value={find}
+                    onChange={(e) => setFind(e.target.value)}
+                  />
                 </div>
-                <input
-                  type="search"
-                  aria-label="Find a release"
-                  placeholder="Find by name, ticket, change or service"
-                  value={find}
-                  onChange={(e) => setFind(e.target.value)}
-                />
-              </div>
-              <Table
-                columns={['Release', 'Status', 'PROD date', 'Change', 'Deployer', 'Steps', 'Sign-off waiting for']}
-              >
-                {rows.map((r) => (
-                  <Row key={r.id} r={r} />
-                ))}
-                {!rows.length && (
-                  <tr>
-                    <td colSpan={7} className="muted">
-                      Nothing matches.
-                    </td>
-                  </tr>
-                )}
-              </Table>
-            </Section>
+                <Table
+                  columns={['Release', 'Status', 'PROD date', 'Change', 'Deployer', 'Steps', 'Sign-off waiting for']}
+                >
+                  {rows.map((r) => (
+                    <Row key={r.id} r={r} />
+                  ))}
+                  {!rows.length && (
+                    <tr>
+                      <td colSpan={7} className="muted">
+                        Nothing matches.
+                      </td>
+                    </tr>
+                  )}
+                </Table>
+              </Section>
+            </>
           );
         }}
       </Loaded>
@@ -14010,12 +15589,20 @@ import {
 } from './lib.jsx';
 import { TimeZoneSelect } from './time-zone.jsx';
 import { QuickFinish } from './quick-finish.jsx';
+import { StartPanel } from './start-panel.jsx';
+import { Speak } from './speak.jsx';
 
 const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
 const TYPE = { planned: 'Planned release', hotfix: 'Hotfix', maintenance: 'Maintenance' };
 
-export function Overview({ rb, act, closed, editable, open }) {
+export function Overview({ rb, act, closed, editable, open, reload }) {
   const r = rb.release;
+  const mustFix = rb.gaps.some((g) => g.level === 'stop');
+  const gaps = !closed && rb.gaps.length > 0 && <Gaps gaps={rb.gaps} id={rb.id} editable={editable} />;
+  // A link in the downloaded file ends in #record.
+  useEffect(() => {
+    if (location.hash === '#record') document.getElementById('record')?.scrollIntoView({ block: 'start' });
+  }, []);
   return (
     <div className="stack">
       {closed && (
@@ -14030,8 +15617,10 @@ export function Overview({ rb, act, closed, editable, open }) {
           {rb.closure.exceptions && <p className="small">Accepted when closing: {rb.closure.exceptions}</p>}
         </Note>
       )}
+      {mustFix && gaps}
+      {editable && <StartPanel rb={rb} reload={reload} />}
       {editable && <QuickFinish rb={rb} act={act} open={open} />}
-      {!closed && rb.gaps.length > 0 && <Gaps gaps={rb.gaps} />}
+      {!mustFix && gaps}
       <Deployments rb={rb} act={act} editable={editable} />
       <Details rb={rb} act={act} editable={editable} />
       {r.items.length > 0 && (
@@ -14086,17 +15675,49 @@ export function Overview({ rb, act, closed, editable, open }) {
   );
 }
 
-function Gaps({ gaps }) {
+/** Where a problem is fixed: the address, and the words on the button. */
+function fixOf(gap, id) {
+  const places = {
+    what: [`/runbooks/${id}/edit?step=what`, 'Fix this'],
+    changes: [`/runbooks/${id}/edit?step=changes`, 'Fix this'],
+    details: [`/runbooks/${id}/edit?step=details`, 'Fill this in'],
+    documents: [`/documents?for=${gap.role || ''}`, gap.role ? 'Add the document' : 'Open the procedures'],
+    problems: ['/documents#problems', 'See how to fix it'],
+    settings: ['/settings', 'Open the settings'],
+    history: ['/history', 'Add the last good build'],
+  };
+  return places[gap.area];
+}
+
+const Gap = ({ gap, id, editable }) => {
+  const fix = editable && fixOf(gap, id);
+  return (
+    <li>
+      <State kind={gap.level === 'stop' ? 'bad' : 'warn'}>{gap.text}</State>
+      {fix && (
+        <Link className="btn small-btn" to={fix[0]}>
+          {fix[1]}
+        </Link>
+      )}
+    </li>
+  );
+};
+
+function Gaps({ gaps, id, editable }) {
   const mustFix = gaps.filter((g) => g.level === 'stop');
   const check = gaps.filter((g) => g.level !== 'stop');
   return (
-    <Section title={mustFix.length ? `Fix before PROD: ${mustFix.length}` : 'Check before PROD'}>
+    <Section
+      className={`section ${mustFix.length ? 'alarm' : ''}`}
+      title={mustFix.length ? `Fix before PROD: ${mustFix.length}` : 'Check before PROD'}
+      about={
+        mustFix.length ? 'The runbook is not complete yet. Each button takes you to the place where you fix it.' : ''
+      }
+    >
       {mustFix.length > 0 && (
         <ul className="gaps">
           {mustFix.map((g) => (
-            <li key={g.text}>
-              <State kind="bad">{g.text}</State>
-            </li>
+            <Gap key={g.text} gap={g} id={id} editable={editable} />
           ))}
         </ul>
       )}
@@ -14105,9 +15726,7 @@ function Gaps({ gaps }) {
           <summary>Also check ({check.length})</summary>
           <ul className="gaps">
             {check.map((g) => (
-              <li key={g.text}>
-                <State kind="warn">{g.text}</State>
-              </li>
+              <Gap key={g.text} gap={g} id={id} editable={editable} />
             ))}
           </ul>
         </details>
@@ -14275,7 +15894,9 @@ function Deployment({ timeZone, target, env, result, act, editable }) {
               <input name="build" defaultValue={result.build || target.build} />
             </Field>
             <Field label="Issues or notes">
-              <textarea name="note" defaultValue={result.note} />
+              <Speak>
+                <textarea name="note" defaultValue={result.note} />
+              </Speak>
             </Field>
             <div className="row">
               <button className="primary">Save</button>
@@ -14294,6 +15915,7 @@ function Deployment({ timeZone, target, env, result, act, editable }) {
 // The end of a runbook: updates from the team, sign-off, closing.
 import { useEffect, useState } from 'react';
 import { Field, Note, Section, State, Table, fmtTime, formValues, useApp, useLoad } from './lib.jsx';
+import { Speak } from './speak.jsx';
 
 const TEAM = ['Developer', 'QA', 'Platform engineer', 'SRE', 'Release owner', 'Other'];
 
@@ -14331,7 +15953,9 @@ export function Signoff({ rb, act, closed, editable }) {
         {!closed && (
           <form className="stack noprint" onSubmit={send('POST', '/updates', 'Update added')}>
             <Field label="Your update">
-              <textarea name="text" required />
+              <Speak>
+                <textarea name="text" required />
+              </Speak>
             </Field>
             <div className="row">
               <select name="role" aria-label="Your role">
@@ -14436,7 +16060,9 @@ function CloseForm({ rb, send, outcomes }) {
           </Field>
         </div>
         <Field label="Summary: what was deployed, and any issue">
-          <textarea name="summary" required />
+          <Speak>
+            <textarea name="summary" required />
+          </Speak>
         </Field>
         {items.length > 0 && (
           <Field label="Why it can close with these items open">
@@ -14470,16 +16096,17 @@ function ReopenForm({ send }) {
 
 /web/src/runbook-steps.jsx
 // One phase of the runbook as a run sheet. The next step to do is open; the others are one line each.
-import { useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, ImagePlus } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, ImagePlus, Plus } from 'lucide-react';
 import { UndoLast, resultsOf, useFinish } from './quick-finish.jsx';
-import { Html, Note, Section, State, StepIcon, Table, fmtTime, useApp } from './lib.jsx';
+import { Speak } from './speak.jsx';
+import { Field, Html, Link, Note, Section, State, StepIcon, Table, fmtTime, formValues, useApp } from './lib.jsx';
 
 export const FINISHED = ['done', 'skipped', 'na'];
 const isOpen = (step) => ['todo', 'doing'].includes(step.status);
 const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
 
-export function Phase({ phase, rb, act, editable, next: nextPhase, open }) {
+export function Phase({ phase, rb, act, editable, next: nextPhase, open, wanted }) {
   const [showAll, setShowAll] = useState(false);
   const [chosen, setChosen] = useState([]); // keys of steps
   const [finish, askNumber] = useFinish(rb, act);
@@ -14501,14 +16128,16 @@ export function Phase({ phase, rb, act, editable, next: nextPhase, open }) {
     before: 'This can be finished before the change window opens.',
     during:
       target &&
-      `Build ${target.build || 'not entered yet'}. Roll back to ${rb.last[target.id]?.PROD?.build || 'a build that is not recorded yet'}.`,
+      `${target.build ? `Build ${target.build}. ` : ''}Roll back to ${rb.last[target.id]?.PROD?.build || 'a build that is not recorded yet'}.`,
     'if-needed': 'Only when the deployment has to be reversed. The main deployer decides.',
   }[phase.when];
   return (
     <section className="phase stack">
       <header className="phase-head">
         <div>
-          <h2>{phase.title}</h2>
+          <h2>
+            {phase.number}. {phase.title}
+          </h2>
           {about && <p className="muted">{about}</p>}
         </div>
         <div className="row noprint">
@@ -14574,11 +16203,17 @@ export function Phase({ phase, rb, act, editable, next: nextPhase, open }) {
             chosen={chosen.includes(s.key)}
             choose={choose}
             isNext={s === next && phase.when !== 'if-needed'}
-            openAtFirst={showAll || s === next}
+            openAtFirst={showAll || s === next || s.key === wanted}
+            wanted={s.key === wanted}
             suffix={phase.id === 'close' ? rb.release.targets.find((t) => t.id === s.targetId)?.name : ''}
           />
         ))}
       </ol>
+      {editable && (
+        <div className="noprint">
+          <AddStep phase={phase} act={act} label="Add a step to this part" />
+        </div>
+      )}
       {phase.references.length > 0 && (
         <details className="section fold">
           <summary>Exact commands from your other procedures ({phase.references.length})</summary>
@@ -14609,7 +16244,7 @@ export function Phase({ phase, rb, act, editable, next: nextPhase, open }) {
   );
 }
 
-const Plugins = ({ list }) => (
+export const Plugins = ({ list }) => (
   <Section title="Plugin versions" flush>
     <Table columns={['Package', 'Version', 'Integrity']}>
       {list.map((p) => (
@@ -14623,7 +16258,7 @@ const Plugins = ({ list }) => (
   </Section>
 );
 
-const Variables = ({ list }) => (
+export const Variables = ({ list }) => (
   <Section title="Variables" flush>
     <Table columns={['Variable', 'Type', ...ENVS]}>
       {list.map((v) => (
@@ -14648,7 +16283,7 @@ const Variables = ({ list }) => (
   </Section>
 );
 
-function StepText({ step: s }) {
+export function StepText({ step: s }) {
   const rows = [
     ['When', s.when],
     ['Where', s.where],
@@ -14682,24 +16317,22 @@ function StepText({ step: s }) {
   );
 }
 
-function Step({ step: s, timeZone, act, editable, chosen, choose, isNext, openAtFirst, suffix }) {
-  const { status, say } = useApp();
-  const [toggled, setToggled] = useState(null); // null: follow openAtFirst
+/** What can be done with one step: its result, comment and pictures. Shared with the step by step screen. */
+export function useStep(s, act, onSaved = () => {}) {
+  const { say } = useApp();
   const [draft, setDraft] = useState(null); // a comment that is not saved yet
-  const file = useRef();
-  const finished = FINISHED.includes(s.status);
-  const open = toggled ?? openAtFirst;
   const url = `/steps/${encodeURIComponent(s.key)}`;
   const comment = draft ?? s.comment;
 
   const setStatus = async (next) => {
     if (['failed', 'skipped'].includes(next) && !comment.trim())
       return say('Write a short reason in the comment first.', 'bad');
-    if (await act('PATCH', url, { status: next, comment })) {
+    const saved = await act('PATCH', url, { status: next, comment });
+    if (saved) {
       setDraft(null);
-      setToggled(null);
+      onSaved();
     }
-    return undefined;
+    return saved;
   };
   const saveComment = async () => {
     if (await act('PATCH', url, { comment })) setDraft(null);
@@ -14710,11 +16343,105 @@ function Step({ step: s, timeZone, act, editable, chosen, choose, isNext, openAt
     e.target.value = '';
     await act('POST', `${url}/proof`, form, 'Picture added');
   };
+  return { draft, comment, setDraft, setStatus, saveComment, addPicture };
+}
+
+/** Who gave the result of a step, and when. */
+export function Signed({ step: s, timeZone }) {
+  const { status } = useApp();
+  return (
+    <span className={`signed ${s.status}`}>
+      {[
+        status.labels.step[s.status],
+        s.by && `${s.status === 'done' ? 'signed off' : 'recorded'} by ${s.by}`,
+        fmtTime(s.at, timeZone),
+      ]
+        .filter(Boolean)
+        .join(', ')}
+    </span>
+  );
+}
+
+export const Proof = ({ list }) =>
+  list.length > 0 && (
+    <div className="proof">
+      {list.map((p) => (
+        <a key={p.id} href={`/api/assets/${p.id}`} target="_blank" rel="noreferrer">
+          <img src={`/api/assets/${p.id}`} alt={`Evidence added by ${p.by}`} />
+        </a>
+      ))}
+    </div>
+  );
+
+/** Adds a step to this runbook only. */
+export function AddStep({ phase, after, act, label = 'Add a step' }) {
+  const [open, setOpen] = useState(false);
+  const dialog = useRef();
+  useEffect(() => {
+    if (open) dialog.current.showModal();
+  }, [open]);
+  const save = async (e) => {
+    e.preventDefault();
+    const body = { ...formValues(e.currentTarget), phaseId: phase.id, after };
+    if (await act('POST', '/own-steps', body, 'Step added')) setOpen(false);
+  };
+  return (
+    <>
+      <button type="button" className="plain" onClick={() => setOpen(true)}>
+        <Plus size={16} aria-hidden="true" />
+        {label}
+      </button>
+      {open && (
+        <dialog ref={dialog} onClose={() => setOpen(false)}>
+          <form className="stack" onSubmit={save}>
+            <h2>Add a step to {phase.title}</h2>
+            <p className="small muted">Only for this runbook. Your Word document stays as it is.</p>
+            <Field label="Title">
+              <Speak>
+                <input name="title" required />
+              </Speak>
+            </Field>
+            <Field label="What to do">
+              <Speak>
+                <textarea name="action" />
+              </Speak>
+            </Field>
+            <Field label="What you should see (optional)">
+              <Speak>
+                <input name="expected" />
+              </Speak>
+            </Field>
+            <div className="row">
+              <button className="primary">Add the step</button>
+              <button type="button" onClick={() => setOpen(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </dialog>
+      )}
+    </>
+  );
+}
+
+function Step({ step: s, timeZone, act, editable, chosen, choose, isNext, openAtFirst, wanted, suffix }) {
+  const { status } = useApp();
+  const [toggled, setToggled] = useState(null); // null: follow openAtFirst
+  const file = useRef();
+  const finished = FINISHED.includes(s.status);
+  const open = toggled ?? openAtFirst;
+  const { draft, comment, setDraft, setStatus, saveComment, addPicture } = useStep(s, act, () => setToggled(null));
+  const line = useRef();
+  // Opened from a link in the downloaded file.
+  useEffect(() => {
+    if (wanted) line.current.scrollIntoView({ block: 'center' });
+  }, [wanted]);
   const Arrow = open ? ChevronDown : ChevronRight;
 
   return (
     <li
-      className={`step ${finished ? 'finished' : ''} ${isNext ? 'next' : ''} ${s.status === 'failed' ? 'failed' : ''}`}
+      ref={line}
+      className={`step ${finished ? 'finished' : ''} ${isNext ? 'next' : ''} ${s.status === 'failed' ? 'failed' : ''} ${wanted ? 'wanted' : ''}`}
     >
       <div className="with-tick">
         {editable && (
@@ -14729,47 +16456,39 @@ function Step({ step: s, timeZone, act, editable, chosen, choose, isNext, openAt
         )}
         <button className="line" aria-expanded={open} onClick={() => setToggled(!open)}>
           <StepIcon status={s.status} />
-          <span className="mono id">{s.id}</span>
+          <span className="id">
+            <b className="num">{s.number}</b> <span className="mono">{s.id}</span>
+          </span>
           <span className="name">
             {s.title}
             {suffix && `: ${suffix}`}
           </span>
-          {s.tbd && <State kind="warn">{s.missing ? 'No document' : 'Has TBD'}</State>}
-          {s.status !== 'todo' && (
-            <span className={`signed ${s.status}`}>
-              {[
-                status.labels.step[s.status],
-                s.by && `${s.status === 'done' ? 'signed off' : 'recorded'} by ${s.by}`,
-                fmtTime(s.at, timeZone),
-              ]
-                .filter(Boolean)
-                .join(', ')}
-            </span>
-          )}
+          {s.own && <span className="small muted">Added for this release</span>}
+          {s.tbd && <State kind={s.missing ? 'bad' : 'warn'}>{s.missing ? 'No document' : 'Has TBD'}</State>}
+          {s.status !== 'todo' && <Signed step={s} timeZone={timeZone} />}
           <Arrow size={16} aria-hidden="true" className="noprint" />
         </button>
       </div>
       {open && (
         <div className="content">
           <StepText step={s} />
-          {s.proof.length > 0 && (
-            <div className="proof">
-              {s.proof.map((p) => (
-                <a key={p.id} href={`/api/assets/${p.id}`} target="_blank" rel="noreferrer">
-                  <img src={`/api/assets/${p.id}`} alt={`Evidence added by ${p.by}`} />
-                </a>
-              ))}
-            </div>
+          {s.missing && (
+            <Link className="btn" to={`/documents?for=${s.role || ''}`}>
+              Add the document now
+            </Link>
           )}
+          <Proof list={s.proof} />
           {s.comment && !editable && <p>Comment: {s.comment}</p>}
           {editable && (
             <div className="result noprint">
-              <input
-                aria-label={`Comment for ${s.id}`}
-                placeholder="Comment, or the reason when it failed or was skipped"
-                value={comment}
-                onChange={(e) => setDraft(e.target.value)}
-              />
+              <Speak>
+                <input
+                  aria-label={`Comment for ${s.id}`}
+                  placeholder="Comment, or the reason when it failed or was skipped"
+                  value={comment}
+                  onChange={(e) => setDraft(e.target.value)}
+                />
+              </Speak>
               {draft !== null && draft !== s.comment && (
                 <button className="plain" onClick={saveComment}>
                   Save comment
@@ -14790,6 +16509,11 @@ function Step({ step: s, timeZone, act, editable, chosen, choose, isNext, openAt
               {!finished && (
                 <button className="primary" onClick={() => setStatus('done')}>
                   Mark done
+                </button>
+              )}
+              {s.own && s.status === 'todo' && (
+                <button className="plain" onClick={() => act('DELETE', `/own-steps/${encodeURIComponent(s.key)}`)}>
+                  Remove this step
                 </button>
               )}
             </div>
@@ -14819,6 +16543,8 @@ import {
   useLoad,
   useUrl,
 } from './lib.jsx';
+import { Follow, followUrl } from './follow.jsx';
+import { Downloads, Journey } from './start-panel.jsx';
 import { Overview } from './runbook-overview.jsx';
 import { FINISHED, Phase } from './runbook-steps.jsx';
 import { Signoff } from './runbook-signoff.jsx';
@@ -14833,7 +16559,9 @@ const GROUPS = [
 export function Runbook({ id }) {
   const { run, canEdit } = useApp();
   const state = useLoad(`/runbooks/${id}`, 10000);
-  const part = useUrl().searchParams.get('part') || 'overview';
+  const address = useUrl().searchParams;
+  const part = address.get('part') || 'overview';
+  const wanted = address.get('step');
 
   /** Sends a change and shows the new state at once. */
   const act = async (method, url, body, done) => {
@@ -14853,16 +16581,17 @@ export function Runbook({ id }) {
 
         const chosen = () => {
           if (phase) {
-            return <Phase key={phase.id} phase={phase} next={next} open={open} {...shared} />;
+            return <Phase key={phase.id} phase={phase} next={next} open={open} wanted={wanted} {...shared} />;
           }
           if (part === 'signoff') return <Signoff {...shared} />;
           if (part === 'activity') return <Activity rb={rb} />;
-          return <Overview {...shared} open={open} />;
+          return <Overview {...shared} open={open} reload={state.reload} />;
         };
 
+        if (part === 'follow') return <Follow {...shared} wanted={wanted} />;
         return (
           <>
-            <RunbookHeader {...shared} />
+            <RunbookHeader {...shared} open={open} showDownloads={part !== 'overview' || !shared.editable} />
             {shared.editable && rb.newerDocs.length > 0 && (
               <Note kind="warn" title="Newer procedures are available">
                 {rb.newerDocs.join(', ')} changed after this runbook was built. Finished steps stay finished.{' '}
@@ -14891,7 +16620,7 @@ const Fact = ({ label, children }) => (
   </div>
 );
 
-function RunbookHeader({ rb, act, closed, editable }) {
+function RunbookHeader({ rb, act, closed, editable, open, showDownloads }) {
   const { status } = useApp();
   const r = rb.release;
   const { done, total } = rb.progress;
@@ -14912,15 +16641,12 @@ function RunbookHeader({ rb, act, closed, editable }) {
               Edit release
             </Link>
           )}
-          <a className="btn" href={`/api/runbooks/${rb.id}/export.docx`}>
-            Download Word
-          </a>
-          <a className="btn" href={`/api/runbooks/${rb.id}/export.html?print`} target="_blank" rel="noreferrer">
-            Save as PDF
-          </a>
-          <a className="btn" href={`/api/runbooks/${rb.id}/export.html`}>
-            Download HTML
-          </a>
+          {editable && showDownloads && (
+            <Link className="btn primary" to={followUrl(rb.id)}>
+              Step by step
+            </Link>
+          )}
+          {showDownloads && <Downloads rb={rb} />}
         </div>
       </div>
       <dl className="facts">
@@ -14954,6 +16680,7 @@ function RunbookHeader({ rb, act, closed, editable }) {
           </span>
         </Fact>
       </dl>
+      <Journey rb={rb} open={open} />
     </header>
   );
 }
@@ -14994,7 +16721,9 @@ function Phases({ rb, part, open }) {
                   <li key={p.id}>
                     <button aria-current={part === p.id ? 'true' : undefined} onClick={() => open(p.id)}>
                       <StepIcon status={phaseStatus(p)} />
-                      <span>{p.title}</span>
+                      <span>
+                        {p.number}. {p.title}
+                      </span>
                       <small className="num" aria-label={`${finished} of ${p.steps.length} finished`}>
                         {finished}/{p.steps.length}
                       </small>
@@ -15576,11 +17305,227 @@ export function SignIn({ me, onSignedIn }) {
   );
 }
 
+/web/src/speak.jsx
+// A microphone button on a text box: click, speak, and the browser types the words.
+import { useEffect, useRef, useState } from 'react';
+import { Mic, Square } from 'lucide-react';
+import { useApp } from './lib.jsx';
+
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const WHY = {
+  'not-allowed': 'The browser may not use the microphone. Click the icon left of the address, allow it, and try again.',
+  'service-not-allowed': 'Speech is switched off in this browser. Please type the text.',
+  network: 'The speech service of the browser cannot be reached from here. Please type the text.',
+  'audio-capture': 'No microphone was found.',
+};
+let stopOther = () => {}; // only one box listens at a time
+
+/** Types into the box as a person would, so every kind of form notices it. */
+function typeInto(box, words) {
+  const text = box.value && !/\s$/.test(box.value) ? `${box.value} ${words}` : box.value + words;
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value').set.call(box, text);
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/** On the computer itself when the browser can do that. Then no sound leaves it. */
+async function stayLocal(listener) {
+  const wanted = { langs: [listener.lang], processLocally: true };
+  const answer = await Recognition.available?.(wanted).catch(() => '');
+  if (answer === 'available') listener.processLocally = true;
+}
+
+/** Put this around one input or textarea. Without speech in the browser, only the box is shown. */
+export function Speak({ children }) {
+  const { status, say } = useApp();
+  const around = useRef();
+  const listener = useRef(null);
+  const [listening, setListening] = useState(false);
+  const [heard, setHeard] = useState('');
+  useEffect(() => () => listener.current?.abort(), []);
+  if (!Recognition || !status.speech || !isSecureContext) return children;
+
+  const start = async () => {
+    stopOther();
+    const box = around.current.querySelector('input, textarea');
+    const it = new Recognition();
+    listener.current = it;
+    it.lang = navigator.language || 'en-US';
+    it.continuous = true;
+    it.interimResults = true;
+    it.onresult = (e) => {
+      let unfinished = '';
+      for (const result of [...e.results].slice(e.resultIndex)) {
+        if (result.isFinal) typeInto(box, result[0].transcript.trim());
+        else unfinished += result[0].transcript;
+      }
+      setHeard(unfinished);
+    };
+    it.onerror = (e) => WHY[e.error] && say(WHY[e.error], 'bad');
+    it.onend = () => {
+      setListening(false);
+      setHeard('');
+      if (box.isConnected) box.focus();
+    };
+    stopOther = () => it.stop();
+    setListening(true);
+    await stayLocal(it);
+    try {
+      it.start();
+    } catch {
+      setListening(false);
+    }
+  };
+  const label = listening ? 'Stop listening' : 'Speak instead of typing';
+  return (
+    <span ref={around} className={`speak ${listening ? 'listening' : ''}`}>
+      {children}
+      <button
+        type="button"
+        className="icon"
+        aria-label={label}
+        aria-pressed={listening}
+        title={label}
+        onClick={listening ? () => listener.current.stop() : start}
+      >
+        {listening ? <Square size={14} aria-hidden="true" /> : <Mic size={16} aria-hidden="true" />}
+      </button>
+      {listening && (
+        <span className="heard small" role="status">
+          {heard || 'Listening. Speak now, and click the square when you are done.'}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/web/src/start-panel.jsx
+// The top of the overview: do the deployment here, or take the runbook along as a file and come back.
+import { FileDown, MonitorPlay } from 'lucide-react';
+import { fmtTime, go } from './lib.jsx';
+import { followUrl, itemsOf } from './follow.jsx';
+
+export function Downloads({ rb, onDownload }) {
+  const at = `/api/runbooks/${rb.id}/export`;
+  return (
+    <>
+      <a className="btn" href={`${at}.docx`} onClick={onDownload}>
+        Word
+      </a>
+      <a className="btn" href={`${at}.html?print`} target="_blank" rel="noreferrer" onClick={onDownload}>
+        PDF
+      </a>
+      <a className="btn" href={`${at}.html`} onClick={onDownload}>
+        HTML
+      </a>
+    </>
+  );
+}
+
+const toRecord = () => document.getElementById('record')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+export function StartPanel({ rb, reload }) {
+  const items = itemsOf(rb);
+  const next = items.find((i) => i.isOpen);
+  const started = items.some((i) => !i.isOpen);
+  const { downloaded: file } = rb;
+  return (
+    <>
+      {rb.needsRecord && (
+        <section className="reminder enter" role="status">
+          <div>
+            <h2>Back from the deployment? Please record the results.</h2>
+            <p>
+              {file.by} downloaded the {file.format} file, {fmtTime(file.at, rb.release.timeZone)}. If all went well,
+              one click below records everything. The part and step numbers here are the same as in the file.
+            </p>
+          </div>
+          <button className="primary" onClick={toRecord}>
+            Record the results
+          </button>
+        </section>
+      )}
+      <div className="ways">
+        <section className="way main">
+          <MonitorPlay size={30} aria-hidden="true" />
+          <h2>Do it here, step by step</h2>
+          <p>
+            One step at a time on the screen. You click the result of each step, and the record is finished when you
+            are.
+          </p>
+          <button className="primary big" onClick={() => go(followUrl(rb.id))}>
+            {next ? (started ? 'Continue' : 'Start') : 'Sign off and close'}
+          </button>
+          {next && <p className="small muted">Next: {next.step ? next.label : `result of ${next.phase.title}`}</p>}
+        </section>
+        <section className="way">
+          <FileDown size={30} aria-hidden="true" />
+          <h2>Take the runbook with you</h2>
+          <p>
+            The complete runbook as one file, also to print. When you are done, come back here to record the results.
+            The file has a link that brings you back.
+          </p>
+          <div className="row">
+            <Downloads rb={rb} onDownload={() => setTimeout(reload, 1500)} />
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}
+
+const PARTS = [
+  ['before', 'Before the window'],
+  ['during', 'Change window'],
+  ['after', 'After the deployment'],
+];
+/** The way of the release as one line: how far each part is. A click opens the first part that is not finished. */
+export function Journey({ rb, open }) {
+  const signed = rb.signoffs.filter((s) => s.status !== 'pending').length;
+  const parts = PARTS.map(([when, label]) => {
+    const phases = rb.phases.filter((p) => p.when === when);
+    const steps = phases.flatMap((p) => p.steps);
+    const isOpen = (s) => !['done', 'skipped', 'na'].includes(s.status);
+    return {
+      label,
+      total: steps.length,
+      done: steps.filter((s) => !isOpen(s)).length,
+      failed: steps.some((s) => s.status === 'failed'),
+      to: (phases.find((p) => p.steps.some(isOpen)) || phases[0])?.id,
+    };
+  }).filter((p) => p.total);
+  parts.push({
+    label: 'Sign off and close',
+    total: rb.signoffs.length + 1,
+    done: signed + (rb.closure ? 1 : 0),
+    to: 'signoff',
+  });
+  const now = parts.findIndex((p) => p.done < p.total);
+  return (
+    <ol className="journey noprint" aria-label="Progress of the release">
+      {parts.map((p, i) => (
+        <li key={p.label} className={p.failed ? 'failed' : p.done === p.total ? 'done' : i === now ? 'now' : ''}>
+          <button onClick={() => open(p.to)}>
+            <span>
+              {p.label}
+              <small className="num">
+                {p.done}/{p.total}
+              </small>
+            </span>
+            <span className="meter" aria-hidden="true">
+              <i style={{ transform: `scaleX(${p.total ? p.done / p.total : 0})` }} />
+            </span>
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /web/src/style.css
 /*
   One style sheet for the whole app.
   1. Colors, fonts and sizes: change them here only.   2. Basic elements.   3. The frame.
-  4. Parts of a page.   5. The runbook.   6. Small screens and print.
+  4. Parts of a page.   5. The runbook.   6. The guided parts.   7. Small screens and print.
 */
 
 /* ---------- 1. Colors, fonts and sizes. light-dark(light, dark) follows the button in the top bar. */
@@ -15932,6 +17877,7 @@ tbody tr:last-child > * {
   outline-offset: -3px;
 }
 .masthead .right {
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 20px;
@@ -15941,7 +17887,7 @@ tbody tr:last-child > * {
 .masthead .state.warn {
   color: var(--masthead-warn);
 }
-.masthead .name {
+.masthead .name.name:not([type='checkbox']):not([type='file']) {
   width: 170px;
   background: transparent;
   border-color: var(--on-masthead-quiet);
@@ -17140,7 +19086,469 @@ td.decide select {
   border-radius: 0 4px 4px 0;
 }
 
-/* ---------- 6. Small screens and print */
+/* ---------- 6. The guided parts: questions, the two ways to work, step by step */
+/* Movement: only opacity and transform, short, and switched off when the computer asks for less movement. */
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+@keyframes listen {
+  50% {
+    transform: scale(1.18);
+  }
+}
+.enter {
+  animation: enter 0.28s ease-out;
+}
+.toast {
+  animation: enter 0.2s ease-out;
+}
+.step.finished .line > svg:first-child,
+.big-check {
+  animation: pop 0.3s ease-out;
+}
+button,
+.btn {
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    transform 0.1s;
+}
+button:active:not(:disabled),
+.btn:active {
+  transform: translateY(1px);
+}
+
+.meter {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--line);
+}
+.meter i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--good);
+  transform-origin: left;
+  transition: transform 0.5s ease-out;
+}
+.big {
+  min-height: 46px;
+  padding: 10px 24px;
+  font-size: var(--large);
+}
+.danger {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.danger:hover:not(:disabled) {
+  background: var(--bad-band);
+  color: var(--bad);
+}
+.small-btn {
+  min-height: 30px;
+  padding: 3px 12px;
+  font-size: var(--small);
+}
+.row.between {
+  justify-content: space-between;
+}
+
+.stepper {
+  display: grid;
+  grid-template-columns: repeat(var(--count), minmax(0, 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 4px 0 0;
+}
+.stepper li {
+  position: relative;
+}
+.stepper li + li::before {
+  content: '';
+  position: absolute;
+  top: 18px;
+  right: calc(50% + 22px);
+  left: calc(-50% + 22px);
+  height: 2px;
+  background: var(--line-strong);
+  opacity: 0.4;
+}
+.stepper li.passed + li::before {
+  background: var(--good);
+  opacity: 1;
+}
+.stepper button {
+  width: 100%;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 8px 6px;
+  border: 0;
+  background: none;
+  color: var(--quiet);
+  font-weight: 400;
+  white-space: normal;
+}
+.stepper button:disabled {
+  opacity: 1;
+}
+.stepper .place {
+  width: 36px;
+  height: 36px;
+  border: 2px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--quiet);
+  font-size: var(--normal);
+}
+.stepper [aria-current] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.stepper [aria-current] .place {
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--on-action);
+}
+.stepper .passed .place {
+  border-color: var(--good);
+  background: var(--good);
+  color: var(--paper);
+}
+
+.question > header {
+  border-bottom: 0;
+}
+.question .body {
+  border-top: 1px solid var(--line);
+}
+.yesno {
+  display: flex;
+  flex: none;
+}
+.yesno button {
+  min-width: 76px;
+  min-height: 42px;
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.yesno button:first-child {
+  border-radius: var(--round-small) 0 0 var(--round-small);
+}
+.yesno button:last-child {
+  margin-left: -1px;
+  border-radius: 0 var(--round-small) var(--round-small) 0;
+}
+.yesno button[aria-pressed='true'],
+.chip[aria-pressed='true'] {
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--on-action);
+}
+
+/* One needed procedure, and whether it is there. */
+.need {
+  display: grid;
+  gap: 10px;
+  padding: 12px 16px;
+  border-left: 4px solid var(--good);
+  border-radius: var(--round-small);
+  background: var(--band);
+}
+.need.warn {
+  border-color: var(--warn);
+}
+.need.bad {
+  border-color: var(--bad);
+  background: var(--bad-band);
+}
+.need .what {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.need ol {
+  margin: 0 0 6px;
+  padding-left: 24px;
+}
+.section.alarm {
+  border-color: var(--bad);
+}
+.section.alarm > header {
+  background: var(--bad);
+  color: light-dark(#ffffff, #2a1014);
+}
+.section.alarm > header .muted {
+  color: inherit;
+}
+.review > div {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 4px 0;
+}
+.review > div + div {
+  border-top: 1px solid var(--line);
+}
+.review dt {
+  color: var(--quiet);
+}
+.review dd {
+  font-weight: 500;
+}
+.gaps > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+tr.wanted > td {
+  background: var(--warn-band);
+}
+.write {
+  width: min(860px, 94vw);
+}
+.write form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.write footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--line);
+}
+.write-list {
+  flex: 1;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  padding: 0 20px;
+  background: var(--band);
+  border-top: 1px solid var(--line);
+}
+.write-list li {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) 38px;
+  gap: 14px;
+  padding: 18px 0;
+}
+.write-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+/* The microphone sits inside the box, on the right. */
+.speak {
+  position: relative;
+  display: block;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.speak input:not([type='checkbox']):not([type='file']),
+.speak textarea {
+  padding-right: 42px;
+}
+.speak > button {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 32px;
+  min-height: 32px;
+}
+.speak.listening > button {
+  border-radius: 50%;
+  background: var(--bad);
+  color: var(--paper);
+  animation: listen 1.2s ease-in-out infinite;
+}
+.heard {
+  display: block;
+  margin-top: 4px;
+  color: var(--quiet);
+}
+
+.ways {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: var(--gap);
+}
+.way {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 10px;
+  padding: 22px 24px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--round);
+  box-shadow: var(--shadow);
+}
+.way > svg {
+  color: var(--action);
+}
+.way h2 {
+  font-size: 1.25rem;
+}
+.way p {
+  max-width: 60ch;
+}
+.way.main {
+  border-top: 4px solid var(--action);
+}
+.reminder {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  padding: 16px 20px;
+  border-left: 5px solid var(--action);
+  border-radius: var(--round);
+  background: var(--selected);
+}
+#record {
+  scroll-margin-top: 16px;
+}
+
+.journey {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.journey button {
+  display: grid;
+  width: 100%;
+  gap: 6px;
+  justify-content: stretch;
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--quiet);
+  font-size: var(--small);
+  text-align: left;
+}
+.journey button > span:first-child {
+  display: flex;
+  justify-content: space-between;
+}
+.journey .now button {
+  color: var(--action);
+  font-weight: 600;
+}
+.journey .done button {
+  color: var(--good);
+}
+.journey .failed button {
+  color: var(--bad);
+}
+.journey .failed .meter i {
+  background: var(--bad);
+}
+.journey .now .meter i {
+  background: var(--action);
+}
+
+.follow {
+  max-width: 1360px;
+  margin: 0 auto;
+}
+.follow-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 20px;
+  margin-bottom: var(--gap);
+}
+.follow-head > div:nth-child(2) {
+  display: grid;
+}
+.follow-head .meter {
+  grid-column: 1 / -1;
+  height: 8px;
+}
+.follow-body {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: var(--gap);
+  align-items: start;
+}
+.next-part {
+  margin-top: 6px;
+  border-top: 1px solid var(--line) !important;
+  color: var(--quiet) !important;
+}
+.card-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 16px;
+  padding: 26px 30px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--action);
+  border-radius: var(--round);
+  box-shadow: var(--shadow);
+}
+.card-step.done {
+  border-top-color: var(--good);
+}
+.card-step.failed {
+  border-top-color: var(--bad);
+}
+.card-step > :is(dl, footer, .section, .note, .doc) {
+  width: 100%;
+}
+.card-step .note > div {
+  display: grid;
+  gap: 8px;
+}
+.card-step .details {
+  gap: 12px;
+}
+.card-step > footer {
+  display: grid;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.big-check {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--good);
+  color: var(--paper);
+}
+.step.wanted {
+  background: var(--selected);
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ---------- 7. Small screens and print */
 @media (max-width: 1000px) {
   .masthead {
     flex-wrap: wrap;

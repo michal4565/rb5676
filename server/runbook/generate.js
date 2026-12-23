@@ -7,6 +7,7 @@
 //   Only if needed        rollback
 import crypto from 'node:crypto';
 import { esc } from '../html.js';
+import { settingsDocs, topicName, topicRole, topicsOf } from './needs.js';
 
 // Words in the title of a step that decide where the step goes.
 const AFTER_SUCCESS = /after success/i;
@@ -79,11 +80,12 @@ function toStep(phaseId, { d, s }) {
 }
 
 /** Stands in for a procedure that nobody has uploaded. */
-const missing = (phaseId, what) => ({
-  key: `${phaseId}~missing~1`,
+const missing = (phaseId, what, role, number = 1) => ({
+  key: `${phaseId}~missing~${number}`,
   id: 'TBD',
   title: `Write or upload the ${what} procedure`,
   missing: true,
+  role, // the kind of document that is needed
   tbd: true,
   openItems: [],
   action: `No ${esc(what)} document is loaded, so there are no steps here. Upload it on the Procedures page, then update this runbook.`,
@@ -151,7 +153,7 @@ function preDeployment(using) {
       title: 'Pre-deployment checks',
       when: 'before',
       notes: notesOf(docs),
-      steps: docs.length ? steps.map((x) => toStep('pre', x)) : [missing('pre', 'pre-deployment')],
+      steps: docs.length ? steps.map((x) => toStep('pre', x)) : [missing('pre', 'pre-deployment', 'pre-deployment')],
     },
     go: go.map((x) => toStep('go', x)),
   };
@@ -194,7 +196,13 @@ function settingsAndSecrets(target, using) {
 
   const isRemoval = (x) => AFTER_SUCCESS.test(x.s.title);
   const toVerify = main.filter((x) => !isRemoval(x) && isVerify(x.s));
-  const steps = main.filter((x) => !isRemoval(x) && !isVerify(x.s)).map((x) => toStep(id, x));
+  const own = main.filter((x) => !isRemoval(x) && !isVerify(x.s)).map((x) => toStep(id, x));
+  // When only the documents with commands are there, their steps are the steps.
+  const steps = own.length ? own : references.splice(0);
+  // Settings can have a document while secrets have none, or the other way round. Each gap is shown.
+  const gaps = topicsOf(target)
+    .filter((topic) => !settingsDocs(target, topic, using).length)
+    .map((topic, i) => missing(id, topicName(topic), topicRole(target, topic), i + 1));
   // Old variables are removed only for a renamed (D) or removed (E) variable, or when no list was given.
   const hasOld = !variables.length || variables.some((v) => ['D', 'E'].includes(v.type));
   const what = [config && 'settings', secret && 'secrets'].filter(Boolean).join(' and ');
@@ -208,7 +216,7 @@ function settingsAndSecrets(target, using) {
       showVariables: true,
       notes: notesOf([...ownDocs, ...(isRhdh && secret ? vault : [])]),
       references,
-      steps: steps.length ? steps : [missing(id, `${what} update`)],
+      steps: [...gaps, ...steps],
     },
     verify: {
       id: `verify.${target.id}`,
@@ -231,7 +239,9 @@ function databaseChange(using) {
     when: 'before',
     showDatabase: true,
     notes: notesOf(docs),
-    steps: docs.length ? pick(docs).map((x) => toStep('database', x)) : [missing('database', 'database change')],
+    steps: docs.length
+      ? pick(docs).map((x) => toStep('database', x))
+      : [missing('database', 'database change', 'database')],
   };
 }
 
@@ -264,14 +274,22 @@ function deployment(target, using, manual) {
       notes: notesOf(docs),
       steps: docs.length
         ? steps.map((x) => toStep(prodId, x))
-        : [missing(prodId, isRhdh ? 'RHDH deployment' : 'service deployment')],
+        : [
+            missing(
+              prodId,
+              isRhdh ? 'RHDH deployment' : 'service deployment',
+              isRhdh ? 'rhdh-deployment' : 'service-deployment',
+            ),
+          ],
     },
   };
 }
 
 function postDeployment(using, draft) {
   const docs = using('post-deployment');
-  const steps = docs.length ? pick(docs).map((x) => toStep('post', x)) : [missing('post', 'post-deployment')];
+  const steps = docs.length
+    ? pick(docs).map((x) => toStep('post', x))
+    : [missing('post', 'post-deployment', 'post-deployment')];
   return {
     id: 'post',
     title: 'Post-deployment checks',
@@ -288,12 +306,44 @@ function rollback(using) {
     title: 'Rollback',
     when: 'if-needed',
     notes: notesOf(docs),
-    steps: docs.length ? pick(docs).map((x) => toStep('rollback', x)) : [missing('rollback', 'rollback')],
+    steps: docs.length ? pick(docs).map((x) => toStep('rollback', x)) : [missing('rollback', 'rollback', 'rollback')],
   };
+}
+
+/** A step that a person added to this runbook only. It goes after the given step, or to the end. */
+export function ownStep(rb, phase, { after, title, action, expected }) {
+  const all = rb.phases.flatMap((p) => p.steps).filter((s) => s.own);
+  const lines = (text) => esc(text).replace(/\n/g, '<br>');
+  const step = {
+    key: `${phase.id}~own~${crypto.randomUUID()}`,
+    id: `ADDED-${Math.max(0, ...all.map((s) => Number(s.id.split('-')[1]))) + 1}`,
+    own: true,
+    after,
+    title,
+    action: lines(action),
+    expected: lines(expected),
+    tbd: false,
+    openItems: [],
+    status: 'todo',
+    by: '',
+    at: '',
+    comment: '',
+    proof: [],
+  };
+  insertAfter(phase, after, step);
+  return step;
+}
+function insertAfter(phase, after, step) {
+  const at = phase.steps.findIndex((s) => s.key === after);
+  phase.steps.splice(at < 0 ? phase.steps.length : at + 1, 0, step);
 }
 
 /** When a runbook is rebuilt, a step with the same key keeps its status, comment and pictures. */
 function keepProgress(phases, previous) {
+  for (const old of previous.phases) {
+    const phase = phases.find((p) => p.id === old.id);
+    if (phase) for (const step of old.steps.filter((s) => s.own)) insertAfter(phase, step.after, step);
+  }
   const before = new Map(previous.phases.flatMap((p) => p.steps).map((s) => [s.key, s]));
   for (const step of phases.flatMap((p) => p.steps)) {
     const old = before.get(step.key);

@@ -16,6 +16,8 @@ import {
   useLoad,
   useUrl,
 } from './lib.jsx';
+import { Follow, followUrl } from './follow.jsx';
+import { Downloads, Journey } from './start-panel.jsx';
 import { Overview } from './runbook-overview.jsx';
 import { FINISHED, Phase } from './runbook-steps.jsx';
 import { Signoff } from './runbook-signoff.jsx';
@@ -30,7 +32,9 @@ const GROUPS = [
 export function Runbook({ id }) {
   const { run, canEdit } = useApp();
   const state = useLoad(`/runbooks/${id}`, 10000);
-  const part = useUrl().searchParams.get('part') || 'overview';
+  const address = useUrl().searchParams;
+  const part = address.get('part') || 'overview';
+  const wanted = address.get('step');
 
   /** Sends a change and shows the new state at once. */
   const act = async (method, url, body, done) => {
@@ -50,16 +54,17 @@ export function Runbook({ id }) {
 
         const chosen = () => {
           if (phase) {
-            return <Phase key={phase.id} phase={phase} next={next} open={open} {...shared} />;
+            return <Phase key={phase.id} phase={phase} next={next} open={open} wanted={wanted} {...shared} />;
           }
           if (part === 'signoff') return <Signoff {...shared} />;
           if (part === 'activity') return <Activity rb={rb} />;
-          return <Overview {...shared} open={open} />;
+          return <Overview {...shared} open={open} reload={state.reload} />;
         };
 
+        if (part === 'follow') return <Follow {...shared} wanted={wanted} />;
         return (
           <>
-            <RunbookHeader {...shared} />
+            <RunbookHeader {...shared} open={open} showDownloads={part !== 'overview' || !shared.editable} />
             {shared.editable && rb.newerDocs.length > 0 && (
               <Note kind="warn" title="Newer procedures are available">
                 {rb.newerDocs.join(', ')} changed after this runbook was built. Finished steps stay finished.{' '}
@@ -88,7 +93,7 @@ const Fact = ({ label, children }) => (
   </div>
 );
 
-function RunbookHeader({ rb, act, closed, editable }) {
+function RunbookHeader({ rb, act, closed, editable, open, showDownloads }) {
   const { status } = useApp();
   const r = rb.release;
   const { done, total } = rb.progress;
@@ -109,15 +114,12 @@ function RunbookHeader({ rb, act, closed, editable }) {
               Edit release
             </Link>
           )}
-          <a className="btn" href={`/api/runbooks/${rb.id}/export.docx`}>
-            Download Word
-          </a>
-          <a className="btn" href={`/api/runbooks/${rb.id}/export.html?print`} target="_blank" rel="noreferrer">
-            Save as PDF
-          </a>
-          <a className="btn" href={`/api/runbooks/${rb.id}/export.html`}>
-            Download HTML
-          </a>
+          {editable && showDownloads && (
+            <Link className="btn primary" to={followUrl(rb.id)}>
+              Step by step
+            </Link>
+          )}
+          {showDownloads && <Downloads rb={rb} />}
         </div>
       </div>
       <dl className="facts">
@@ -151,6 +153,7 @@ function RunbookHeader({ rb, act, closed, editable }) {
           </span>
         </Fact>
       </dl>
+      <Journey rb={rb} open={open} />
     </header>
   );
 }
@@ -191,7 +194,9 @@ function Phases({ rb, part, open }) {
                   <li key={p.id}>
                     <button aria-current={part === p.id ? 'true' : undefined} onClick={() => open(p.id)}>
                       <StepIcon status={phaseStatus(p)} />
-                      <span>{p.title}</span>
+                      <span>
+                        {p.number}. {p.title}
+                      </span>
                       <small className="num" aria-label={`${finished} of ${p.steps.length} finished`}>
                         {finished}/{p.steps.length}
                       </small>

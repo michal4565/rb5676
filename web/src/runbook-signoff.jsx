@@ -1,6 +1,7 @@
 // The end of a runbook: updates from the team, sign-off, closing.
 import { useEffect, useState } from 'react';
 import { Field, Note, Section, State, Table, fmtTime, formValues, useApp, useLoad } from './lib.jsx';
+import { Speak } from './speak.jsx';
 
 const TEAM = ['Developer', 'QA', 'Platform engineer', 'SRE', 'Release owner', 'Other'];
 
@@ -38,7 +39,9 @@ export function Signoff({ rb, act, closed, editable }) {
         {!closed && (
           <form className="stack noprint" onSubmit={send('POST', '/updates', 'Update added')}>
             <Field label="Your update">
-              <textarea name="text" required />
+              <Speak>
+                <textarea name="text" required />
+              </Speak>
             </Field>
             <div className="row">
               <select name="role" aria-label="Your role">
@@ -143,7 +146,9 @@ function CloseForm({ rb, send, outcomes }) {
           </Field>
         </div>
         <Field label="Summary: what was deployed, and any issue">
-          <textarea name="summary" required />
+          <Speak>
+            <textarea name="summary" required />
+          </Speak>
         </Field>
         {items.length > 0 && (
           <Field label="Why it can close with these items open">
