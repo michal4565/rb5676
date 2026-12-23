@@ -13,6 +13,8 @@
 | Procedures | `documents.jsx` |
 | Deployment history | `history.jsx` |
 | Settings, people | `settings.jsx` |
+| Choosing services, and editing one in Settings | `services.jsx` |
+| Usage, for administrators | `usage.jsx` |
 
 ## How screens work
 
@@ -23,7 +25,8 @@
 
 ## Look
 
-- Calm and dense, like an operations console. White sections with a thin border, small corners, no decoration.
+- Calm and clear. White sections with a thin border and rounded corners, no decoration.
+- Light is the default. The button in the top bar changes to dark, and the choice is kept in the browser.
 - A state is an icon and a word (`<State>`), never only a color.
 - Colors, fonts and sizes come from the top of `style.css`. Do not write a color anywhere else.
-- Check light and dark, a phone width of 390, and printing.
+- The app is used on laptops and desktops only. Check widths of 1366 and 1920, light and dark, and printing.

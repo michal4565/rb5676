@@ -75,6 +75,14 @@ export class People {
     return this.store.get('auth', 'users')[session.username] || null;
   }
 
+  /** The people who used the app in the last 15 minutes. */
+  activeNow() {
+    const recent = Object.values(this.store.get('auth', 'sessions')).filter(
+      (s) => Date.now() - Date.parse(s.seenAt) < 15 * 60000,
+    );
+    return new Set(recent.map((s) => s.username)).size;
+  }
+
   signOut(token) {
     return this.store.update('auth', 'sessions', (sessions) => {
       delete sessions[hash(token)];

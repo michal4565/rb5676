@@ -1,9 +1,10 @@
 // The procedure documents (Word files) and their pictures.
 import multer from 'multer';
-import { fail, oneOf } from '../helpers.js';
+import { fail, now, oneOf } from '../helpers.js';
 import { checkDocs } from '../documents/checks.js';
 import { importDocument } from '../documents/import.js';
 import { ROLES } from '../documents/roles.js';
+import { loadDocumentsFolder } from '../seed.js';
 import { who } from '../auth/routes.js';
 
 const MB = 1024 * 1024;
@@ -16,12 +17,20 @@ const brief = ({ html, steps, notes, ...d }) => ({
   pictures: (html.match(/<img /g) || []).length,
 });
 
-export function addDocumentRoutes(api, { store }) {
+export function addDocumentRoutes(api, { store, config, activity }) {
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 40 * MB, files: 20 } });
 
-  api.get('/documents', (req, res) => {
+  const overview = () => {
     const docs = store.list('documents').filter((d) => !d.archived);
-    res.json({ documents: docs.map(brief), problems: checkDocs(docs.filter((d) => !d.starter)) });
+    return { documents: docs.map(brief), problems: checkDocs(docs.filter((d) => !d.starter)), checkedAt: now() };
+  };
+  api.get('/documents', (req, res) => res.json(overview()));
+
+  /** The button "Check again". It also reads files that were changed in the documents folder. */
+  api.post('/documents/check', async (req, res) => {
+    who(req);
+    await loadDocumentsFolder(store, config);
+    res.json(overview());
   });
 
   api.get('/documents/:id', (req, res) => {
@@ -55,6 +64,7 @@ export function addDocumentRoutes(api, { store }) {
         if (replaced && replaced.id !== doc.id)
           await store.put('documents', replaced.id, { ...replaced, archived: true });
         results.push({ ...brief(doc), name, ok: true, unchanged });
+        if (!unchanged) activity.record(req.user, 'procedure', `Uploaded ${name}`, `/documents/${doc.id}`);
       } catch (e) {
         if (!e.status) console.error(`Could not read ${name}: ${e.message}`);
         results.push({
@@ -71,10 +81,13 @@ export function addDocumentRoutes(api, { store }) {
 
   api.patch('/documents/:id', async (req, res) => {
     who(req);
+    const { archived } = req.body;
     const doc = await store.update('documents', req.params.id, (d) => {
       if (req.body.role) d.role = oneOf(req.body.role, Object.keys(ROLES), 'document type');
       if ('archived' in req.body) d.archived = !!req.body.archived;
     });
+    const what = archived ? `Stopped using ${doc.name}` : `${doc.name} is now used for ${ROLES[doc.role]}`;
+    activity.record(req.user, 'procedure', what, `/documents/${doc.id}`);
     res.json(brief(doc));
   });
 

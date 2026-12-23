@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import tls from 'node:tls';
 import { loadConfig } from './config.js';
 import { Store } from './store/index.js';
 import { createApp } from './app.js';
@@ -25,6 +27,25 @@ if (!onlyThisComputer && auth.mode === 'off')
 if (!onlyThisComputer && auth.ldap.mockUsers.length)
   stopWith(
     'Refusing to start: RUNBOOK_LDAP_MOCK_USERS are test sign-ins for this computer only, but HOST lets other computers connect.',
+  );
+
+if (config.caFile) {
+  try {
+    const certificate = fs.readFileSync(config.caFile, 'utf8');
+    if (tls.setDefaultCACertificates)
+      tls.setDefaultCACertificates([
+        ...tls.getCACertificates('default'),
+        ...tls.getCACertificates('extra'),
+        certificate,
+      ]);
+    else console.warn('RUNBOOK_CA_FILE needs Node.js 22.19 or newer. Set NODE_EXTRA_CA_CERTS in the terminal instead.');
+  } catch (e) {
+    stopWith(`RUNBOOK_CA_FILE could not be used: ${e.message}`);
+  }
+}
+if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0')
+  console.warn(
+    'NODE_TLS_REJECT_UNAUTHORIZED=0: no certificate is checked, so passwords and tokens could be read by others. Set RUNBOOK_CA_FILE and remove this line.',
   );
 
 const store = await new Store(config).open();

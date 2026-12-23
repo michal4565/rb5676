@@ -1,7 +1,21 @@
 // The procedures. People bring Word files; one row for each kind of procedure shows which file is used.
 import { useRef, useState } from 'react';
-import { Upload } from 'lucide-react';
-import { Html, Link, Loaded, Note, Page, Section, State, Table, api, fmtDate, useApp, useLoad } from './lib.jsx';
+import { RefreshCw, Upload } from 'lucide-react';
+import {
+  Html,
+  Link,
+  Loaded,
+  Note,
+  Page,
+  Section,
+  State,
+  Table,
+  api,
+  fmtDate,
+  fmtTime,
+  useApp,
+  useLoad,
+} from './lib.jsx';
 
 const WORD = '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
@@ -73,6 +87,20 @@ export function Documents() {
   const [results, setResults] = useState([]);
   const [busy, setBusy] = useState(false);
 
+  const [fixed, setFixed] = useState([]);
+
+  /** Shows the newest problems, and says which of the earlier ones are gone. */
+  const showNewest = (next) => {
+    const left = new Set(next.problems.map((p) => p.text));
+    setFixed((state.data?.problems || []).filter((p) => !left.has(p.text)).map((p) => p.text));
+    state.set(next);
+  };
+  const checkAgain = async () => {
+    setBusy(true);
+    const next = await run(() => api('POST', '/documents/check'), 'Checked again');
+    setBusy(false);
+    if (next) showNewest(next);
+  };
   const upload = async (files, extra = {}) => {
     const form = new FormData();
     for (const [name, value] of Object.entries(extra)) form.append(name, value);
@@ -82,7 +110,8 @@ export function Documents() {
     setBusy(false);
     if (answer) {
       setResults(answer);
-      state.reload();
+      const next = await run(() => api('GET', '/documents'));
+      if (next) showNewest(next);
     }
   };
   const change = async (doc, body, done) => {
@@ -191,7 +220,7 @@ export function Documents() {
         </Note>
       )}
       <Loaded state={state}>
-        {({ documents, problems }) => (
+        {({ documents, problems, checkedAt }) => (
           <>
             <Section flush>
               <Table columns={['Used for', 'Word document', 'Steps', 'Pictures', 'Steps with TBD', '']}>
@@ -201,27 +230,78 @@ export function Documents() {
                 })}
               </Table>
             </Section>
-            {problems.length > 0 && (
-              <Section title="Problems found in your documents" flush>
-                <Table columns={['Importance', 'Problem', 'Document']}>
-                  {problems.map((p) => (
-                    <tr key={p.text}>
-                      <td className="nowrap">
-                        <State kind={p.level === 'stop' ? 'bad' : 'warn'}>
-                          {p.level === 'stop' ? 'Must fix' : 'Check'}
-                        </State>
-                      </td>
-                      <td>{p.text}</td>
-                      <td>{p.doc}</td>
-                    </tr>
-                  ))}
-                </Table>
-              </Section>
-            )}
+            <Problems
+              problems={problems}
+              fixed={fixed}
+              checkedAt={checkedAt}
+              busy={busy}
+              canEdit={canEdit}
+              onCheck={checkAgain}
+              onUpload={(files, doc) => upload(files, { replaces: doc.id })}
+            />
           </>
         )}
       </Loaded>
     </Page>
+  );
+}
+
+function Problems({ problems, fixed, checkedAt, busy, canEdit, onCheck, onUpload }) {
+  const mustFix = problems.filter((p) => p.level === 'stop').length;
+  return (
+    <Section
+      title={problems.length ? `Problems in your documents (${problems.length})` : 'No problems in your documents'}
+      about={`${mustFix ? `${mustFix} must be fixed. ` : ''}Last checked ${fmtTime(checkedAt)}.`}
+      actions={
+        canEdit && (
+          <button disabled={busy} onClick={onCheck}>
+            <RefreshCw size={16} aria-hidden="true" />
+            {busy ? 'Checking' : 'Check again'}
+          </button>
+        )
+      }
+    >
+      {fixed.length > 0 && (
+        <Note kind="good" title={`${fixed.length} fixed`} role="status">
+          <ul>
+            {fixed.map((text) => (
+              <li key={text}>{text}</li>
+            ))}
+          </ul>
+        </Note>
+      )}
+      {problems.length > 0 && (
+        <p className="muted">
+          Fix the Word file, save it, then choose <b>Upload the fixed file</b>. The check runs by itself and the problem
+          disappears from this list.
+        </p>
+      )}
+      <ul className="problems">
+        {problems.map((p) => (
+          <li key={p.text + p.docs[0].id}>
+            <State kind={p.level === 'stop' ? 'bad' : 'warn'}>{p.level === 'stop' ? 'Must fix' : 'Check'}</State>
+            <div>
+              <p>{p.text}</p>
+              <p>
+                <b>How to fix:</b> {p.fix}
+              </p>
+              {p.docs.map((doc) => (
+                <div key={doc.id} className="row">
+                  <Link to={`/documents/${doc.id}`}>{doc.name}</Link>
+                  {canEdit && (
+                    <ChooseWord
+                      label="Upload the fixed file"
+                      disabled={busy}
+                      onFiles={(files) => onUpload(files, doc)}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
 

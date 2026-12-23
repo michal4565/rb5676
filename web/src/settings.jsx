@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Trash2 } from 'lucide-react';
 import { Field, Loaded, Note, Page, Section, State, Table, api, fmtTime, formValues, useApp, useLoad } from './lib.jsx';
+import { ServiceSettings } from './services.jsx';
 
 export function Settings() {
   const { isAdmin, mode } = useApp();
@@ -9,33 +9,54 @@ export function Settings() {
       {!isAdmin && <Note>You can look at the settings. Changing them needs the level Administrator.</Note>}
       <Connections />
       <Defaults />
-      <Services />
+      <ServiceSettings />
       {isAdmin && mode === 'ldap' && <People />}
     </Page>
   );
 }
 
 function Connections() {
-  const { status } = useApp();
+  const { status, isAdmin, run } = useApp();
   const { storage } = status;
-  const source = (name, ready) => (
+  const [tested, setTested] = useState({});
+  const [busy, setBusy] = useState(false);
+  const test = async () => {
+    setBusy(true);
+    const answer = await run(() => api('POST', '/connections'));
+    setBusy(false);
+    if (answer) setTested(answer);
+  };
+  const source = (name, ready, address, result) => (
     <tr key={name}>
       <th scope="row">{name}</th>
       <td>
-        <State kind={ready ? 'good' : 'warn'}>{ready ? 'Set up' : 'Not set up'}</State>
+        <State kind={!ready ? 'warn' : result ? (result.ok ? 'good' : 'bad') : 'good'}>
+          {!ready ? 'Not set up' : result ? (result.ok ? 'Works' : 'Does not work') : 'Set up'}
+        </State>
       </td>
-      <td className="muted">
+      <td className="break">
         {ready
-          ? 'The address and token come from the .env file.'
+          ? result?.text || address
           : 'Add the address and token to the .env file and restart. Until then, paste the curl answer.'}
       </td>
     </tr>
   );
   return (
-    <Section title="Connections" flush>
+    <Section
+      title="Connections"
+      about="The addresses and tokens come from the .env file. After you change it, restart the app."
+      actions={
+        isAdmin && (
+          <button disabled={busy} onClick={test}>
+            {busy ? 'Testing' : 'Test the connections'}
+          </button>
+        )
+      }
+      flush
+    >
       <Table columns={['Name', 'State', 'About']}>
-        {source('Jira', status.jira)}
-        {source('Confluence', status.confluence)}
+        {source('Jira', status.jira, status.jiraAddress, tested.jira)}
+        {source('Confluence', status.confluence, status.confluenceAddress, tested.confluence)}
         <tr>
           <th scope="row">Storage</th>
           <td>
@@ -105,95 +126,6 @@ function Defaults() {
         </Section>
       )}
     </Loaded>
-  );
-}
-
-function Services() {
-  const { run } = useApp();
-  const state = useLoad('/catalog');
-  const save = async (list) => {
-    const saved = await run(() => api('PUT', '/catalog', list), 'Services saved');
-    if (saved) state.set(saved);
-  };
-  return (
-    <Loaded state={state}>{(items) => <ServiceTable key={JSON.stringify(items)} items={items} onSave={save} />}</Loaded>
-  );
-}
-
-const SERVICE_COLUMNS = [
-  ['name', 'Name'],
-  ['build', 'Lightspeed name'],
-  ['deployment', 'Deployment'],
-  ['repo', 'Repository'],
-  ['configMap', 'ConfigMap'],
-  ['vaultPath', 'Vault path'],
-];
-const NEW_SERVICE = { id: '', name: '', kind: 'service', manual: false, aliases: [], dependsOn: [] };
-
-function ServiceTable({ items, onSave }) {
-  const { isAdmin } = useApp();
-  const [list, setList] = useState(items);
-  const change = (index, changes) => setList(list.map((x, i) => (i === index ? { ...x, ...changes } : x)));
-  return (
-    <Section title="Services" about="These names fill the commands in the steps." flush>
-      <fieldset disabled={!isAdmin}>
-        <Table
-          columns={[...SERVICE_COLUMNS.map(([, label]) => label), 'Type', 'Deployed by hand', '']}
-          className="inputs services"
-        >
-          {list.map((x, i) => (
-            <tr key={x.id || i}>
-              {SERVICE_COLUMNS.map(([key, label]) => (
-                <td key={key}>
-                  <input
-                    aria-label={`${label} of ${x.name || 'new service'}`}
-                    value={x[key] || ''}
-                    onChange={(e) => change(i, { [key]: e.target.value })}
-                  />
-                </td>
-              ))}
-              <td>
-                <select
-                  aria-label={`Type of ${x.name}`}
-                  value={x.kind}
-                  onChange={(e) => change(i, { kind: e.target.value })}
-                >
-                  <option value="service">Service</option>
-                  <option value="rhdh">RHDH</option>
-                </select>
-              </td>
-              <td>
-                <input
-                  type="checkbox"
-                  aria-label={`${x.name} is deployed by hand`}
-                  checked={x.manual}
-                  onChange={(e) => change(i, { manual: e.target.checked })}
-                />
-              </td>
-              <td>
-                {isAdmin && (
-                  <button
-                    className="icon"
-                    aria-label={`Remove ${x.name || 'new service'}`}
-                    onClick={() => setList(list.filter((_, j) => j !== i))}
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                )}
-              </td>
-            </tr>
-          ))}
-        </Table>
-      </fieldset>
-      {isAdmin && (
-        <div className="toolbar">
-          <button className="primary" onClick={() => onSave(list)}>
-            Save services
-          </button>
-          <button onClick={() => setList([...list, NEW_SERVICE])}>Add a service</button>
-        </div>
-      )}
-    </Section>
   );
 }
 

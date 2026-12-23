@@ -91,6 +91,7 @@ function browser() {
     }
     return { status: res.status, body: await res.json() };
   };
+  call.cookie = () => cookie;
   call.signIn = (username, password = PEOPLE[username]?.password) =>
     call('POST', '/auth/login', { username, password });
   return call;
@@ -163,6 +164,28 @@ test('an administrator sets a level by hand; it applies at once and is kept', as
   await pat('PATCH', '/people/ab99999', { role: '' });
   await alex.signIn('ab99999');
   assert.equal((await alex('GET', '/auth/me')).body.user.role, 'reader');
+});
+
+test('administrators see who used the app and what they did', async () => {
+  const pat = browser();
+  const alex = browser();
+  await alex.signIn('ab99999', 'wrong');
+  await alex.signIn('ab99999');
+  await pat.signIn('zz00001');
+  assert.equal((await alex('GET', '/usage')).status, 403);
+  assert.equal((await alex('GET', '/usage.csv')).status, 403);
+  const usage = (await pat('GET', '/usage?days=7')).body;
+  assert.ok(usage.now >= 2 && usage.today >= 3);
+  const sam = usage.people.find((p) => p.username === 'jd12345');
+  assert.deepEqual([sam.name, sam.days], ['Sam Rivera', 1]);
+  assert.ok(sam.changes >= 1);
+  const refused = usage.events.find((e) => e.area === 'refused');
+  assert.ok(refused);
+  const saved = JSON.stringify(usage);
+  assert.doesNotMatch(saved, /Right-Horse|"wrong"/, 'a password is never in the record');
+  const csv = await fetch(`${base}/usage.csv`, { headers: { cookie: pat.cookie() } });
+  assert.match(csv.headers.get('content-type'), /csv/);
+  assert.match(await csv.text(), /"Sam Rivera"/);
 });
 
 test('refused: wrong password, unknown ID, disabled account, two people with one ID', async () => {

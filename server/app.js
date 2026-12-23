@@ -10,6 +10,8 @@ import { addDocumentRoutes } from './routes/documents.js';
 import { addImportRoutes } from './routes/import.js';
 import { addRunbookRoutes } from './routes/runbooks.js';
 import { addHistoryRoutes } from './routes/history.js';
+import { addRecentRoutes } from './routes/recent.js';
+import { Activity, addUsageRoutes } from './activity.js';
 
 export async function createApp({ store, config }) {
   const app = express();
@@ -42,18 +44,21 @@ export async function createApp({ store, config }) {
   const shared = {
     store,
     config,
+    activity: new Activity(store),
     settings: () => ({ ...DEFAULT_SETTINGS, ...store.get('app', 'settings') }),
     catalog: () => store.get('app', 'catalog')?.items || DEFAULT_CATALOG,
   };
   shared.view = new RunbookView(shared);
 
-  await addAuth(api, shared); // everything below needs a sign-in
+  shared.people = await addAuth(api, shared); // everything below needs a sign-in
   api.use(readBody);
   addSettingsRoutes(api, shared);
   addDocumentRoutes(api, shared);
   addImportRoutes(api, shared);
   addRunbookRoutes(api, shared);
   addHistoryRoutes(api, shared);
+  addRecentRoutes(api, shared);
+  addUsageRoutes(api, shared);
   api.use((req, res) => res.status(404).json({ error: 'Not found' }));
 
   // The web pages. Every other address gets the same page, which then shows the right screen.

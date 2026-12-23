@@ -1,7 +1,8 @@
 // Making a release: read it from Jira and Confluence, check it, build the runbook.
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 import { Field, Link, Loaded, Note, Page, Section, Table, api, go, useApp, useLoad } from './lib.jsx';
+import { ServicePicker } from './services.jsx';
 
 const NO_SOURCE = { jiraKey: '', confluenceUrl: '', query: '', endText: '', jiraText: '', confluenceText: '' };
 const EMPTY_RELEASE = {
@@ -42,6 +43,14 @@ const readDraft = () => {
   }
 };
 
+const fromEntry = ({ jiraKey = '', confluenceUrl = '', query = '', endText = '' }) => ({
+  ...NO_SOURCE,
+  jiraKey,
+  confluenceUrl,
+  query,
+  endText,
+});
+
 export function NewRelease() {
   const { status, run, canEdit } = useApp();
   const [kept] = useState(readDraft);
@@ -49,6 +58,14 @@ export function NewRelease() {
   const [found, setFound] = useState(kept.found || null);
   const [release, setRelease] = useState(kept.release || null);
   const [busy, setBusy] = useState(false);
+  const recent = useLoad('/recent');
+  const { entries = [], teamPage = '' } = recent.data || {};
+  // Start with what this person entered last time.
+  useEffect(() => {
+    if (!recent.data) return;
+    const last = recent.data.entries[0] || { confluenceUrl: recent.data.teamPage };
+    setSource((now) => (Object.values(now).some(Boolean) ? now : fromEntry(last)));
+  }, [recent.data]);
   useEffect(() => {
     try {
       sessionStorage.setItem(DRAFT, JSON.stringify({ source, found, release }));
@@ -70,12 +87,19 @@ export function NewRelease() {
     if (answer) {
       setFound(answer);
       setRelease(answer.draft);
+      recent.reload();
     }
   };
   const startAgain = () => {
     setFound(null);
     setRelease(null);
-    setSource(NO_SOURCE);
+    setSource(fromEntry(entries[0] || { confluenceUrl: teamPage }));
+  };
+  const forget = async () => {
+    if (await run(() => api('DELETE', '/recent'), 'Your earlier entries were removed')) {
+      setSource(NO_SOURCE);
+      recent.reload();
+    }
   };
   const create = async () => {
     const rb = await run(() => api('POST', '/runbooks', release), 'Runbook created');
@@ -97,7 +121,20 @@ export function NewRelease() {
       back={<Link to="/">Releases</Link>}
       actions={(found || release) && <button onClick={startAgain}>Start again</button>}
     >
-      <Section title="Where the release is described">
+      <Section title="1. Find the release" about="What you enter is remembered for next time.">
+        {entries.length > 1 && (
+          <div className="recent">
+            <span className="small muted">Used before:</span>
+            {entries.slice(0, 5).map((e) => (
+              <button key={e.at} type="button" className="chip" title={e.title} onClick={() => setSource(fromEntry(e))}>
+                {[e.jiraKey, e.query].filter(Boolean).join(', ') || `Page ${e.confluenceUrl}`}
+              </button>
+            ))}
+            <button type="button" className="plain small" onClick={forget}>
+              Clear
+            </button>
+          </div>
+        )}
         <form
           className="stack"
           onSubmit={(e) => {
@@ -105,10 +142,15 @@ export function NewRelease() {
             read();
           }}
         >
-          <div className="fields">
-            <Field label="Release ticket in Jira (RFP)">{input('jiraKey', { placeholder: 'ABC-12345' })}</Field>
-            <Field label="Confluence page, link or number">
-              {input('confluenceUrl', { placeholder: 'https://.../viewpage.action?pageId=123' })}
+          <div className="fields fill">
+            <Field label="Jira ticket number (RFP)" hint={status.jiraAddress && `From ${status.jiraAddress}`}>
+              {input('jiraKey', { placeholder: 'ABC-12345' })}
+            </Field>
+            <Field
+              label="Confluence page number"
+              hint={status.confluenceAddress && `From ${status.confluenceAddress}. A page link works too.`}
+            >
+              {input('confluenceUrl', { placeholder: '123456789' })}
             </Field>
             <Field label="Text to look for on the page" hint="A title or a date, such as December 29">
               {input('query')}
@@ -229,9 +271,9 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
     [targets[index], targets[index + by]] = [targets[index + by], targets[index]];
     set({ targets });
   };
-  const addTarget = (id) => {
+  const newTarget = (id) => {
     const { name, kind } = services.data.find((c) => c.id === id);
-    const target = {
+    return {
       id,
       name,
       kind,
@@ -245,12 +287,9 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
       plugins: [],
       notes: '',
     };
-    // Services go before RHDH, because that is the deployment order.
-    const firstRhdh = r.targets.findIndex((t) => t.kind === 'rhdh');
-    const at = kind === 'service' && firstRhdh >= 0 ? firstRhdh : r.targets.length;
-    set({ targets: r.targets.toSpliced(at, 0, target) });
   };
-  const notUsed = (services.data || []).filter((c) => !r.targets.some((t) => t.id === c.id));
+  // A service that stays chosen keeps everything that was entered for it.
+  const chooseTargets = (ids) => set({ targets: ids.map((id) => r.targets.find((t) => t.id === id) || newTarget(id)) });
   const save = async () => {
     setBusy(true);
     await onSave();
@@ -259,7 +298,7 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
 
   return (
     <>
-      <Section title="Release details">
+      <Section title="2. Check the release details">
         <div className="fields">
           <Field label="Release name" wide>
             {text('title', { required: true })}
@@ -311,33 +350,30 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
         </label>
       </Section>
 
-      <Section title="What is deployed" about="In this order. Tick what has to change and list the names.">
-        {!r.targets.length && <Note kind="warn">Nothing is selected yet. Add RHDH or a service below.</Note>}
+      <Section
+        title={`3. What is deployed (${r.targets.length})`}
+        about="In this order. Open a row to tick what has to change and list the names."
+        actions={
+          services.data && (
+            <ServicePicker services={services.data} chosen={r.targets.map((t) => t.id)} onDone={chooseTargets} />
+          )
+        }
+      >
+        {!r.targets.length && <Note kind="warn">Nothing is chosen yet.</Note>}
         {r.targets.map((t, i) => (
           <Target
             key={t.id}
             target={t}
+            place={i + 1}
             set={(next) => setTarget(i, next)}
             remove={() => removeTarget(i)}
             up={i > 0 && (() => moveTarget(i, -1))}
             down={i < r.targets.length - 1 && (() => moveTarget(i, 1))}
           />
         ))}
-        <div className="narrow">
-          <Field label="Add RHDH or a service">
-            <select value="" onChange={(e) => addTarget(e.target.value)}>
-              <option value="">Choose</option>
-              {notUsed.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
       </Section>
 
-      <Section title="Database">
+      <Section title="4. Database">
         <label className="check">
           <input
             type="checkbox"
@@ -390,7 +426,8 @@ const RemoveButton = ({ label, onClick }) => (
 );
 
 /** One service, or RHDH, with its build, plugins and variables. */
-function Target({ target: t, set, remove, up, down }) {
+function Target({ target: t, place, set, remove, up, down }) {
+  const [open, setOpen] = useState(false);
   const change = (changes) => set({ ...t, ...changes });
   const changeRow = (listName, index, changes) =>
     change({ [listName]: t[listName].map((x, i) => (i === index ? { ...x, ...changes } : x)) });
@@ -405,14 +442,31 @@ function Target({ target: t, set, remove, up, down }) {
       {label}
     </label>
   );
+  const count = (list, one, many) => list.length > 0 && `${list.length} ${list.length === 1 ? one : many}`;
+  const summary = [
+    t.jiras.join(', '),
+    t.flags.config && 'settings change',
+    t.flags.secret && 'secrets change',
+    t.flags.restart && 'restart',
+    count(t.plugins, 'plugin', 'plugins'),
+    count(t.variables, 'variable', 'variables'),
+  ].filter(Boolean);
   const showVariables = t.flags.config || t.flags.secret || t.variables.length > 0;
   return (
     <div className="target">
       <header>
-        <div>
-          <h3>{t.name}</h3>
-          {t.jiras.length > 0 && <span className="muted small">{t.jiras.join(', ')}</span>}
-        </div>
+        <button type="button" className="opener" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+          <span className="place num">{place}</span>
+          <span>
+            <b>{t.name}</b>
+            <small className="muted">{summary.join(', ') || 'Only the build changes'}</small>
+          </span>
+        </button>
+        <label className="build-field">
+          <span className="small">Build</span>
+          <input value={t.build} placeholder="Add later" onChange={(e) => change({ build: e.target.value })} />
+        </label>
         <div className="row tight">
           <button
             className="icon"
@@ -435,83 +489,86 @@ function Target({ target: t, set, remove, up, down }) {
           <RemoveButton label={`Remove ${t.name}`} onClick={remove} />
         </div>
       </header>
-      <div className="row wide-gap">
-        <Field label="Build number">
-          <input value={t.build} placeholder="Can be added later" onChange={(e) => change({ build: e.target.value })} />
-        </Field>
-        <Field label="Branch">
-          <input value={t.branch} onChange={(e) => change({ branch: e.target.value })} />
-        </Field>
-        <div className="row flags">
-          {flag('config', 'URL or ConfigMap change')}
-          {flag('secret', 'Vault secret change')}
-          {flag('restart', 'Restart needed')}
-        </div>
-      </div>
-      <Evidence list={t.evidence} />
-      {t.kind === 'rhdh' && (
-        <div className="stack tight">
-          <h4>Plugin versions</h4>
-          {t.plugins.length > 0 && (
-            <Table columns={['Package', 'Version', 'Integrity (sha512)', '']} className="inputs">
-              {t.plugins.map((p, i) => (
-                <tr key={i}>
-                  {['package', 'version', 'integrity'].map((key) => (
-                    <td key={key} className={key}>
-                      <input
-                        aria-label={`${key} ${i + 1}`}
-                        value={p[key]}
-                        onChange={(e) => changeRow('plugins', i, { [key]: e.target.value })}
-                      />
-                    </td>
+      {open && (
+        <div className="stack inside">
+          <div className="row wide-gap">
+            <Field label="Branch">
+              <input value={t.branch} onChange={(e) => change({ branch: e.target.value })} />
+            </Field>
+            <div className="row flags">
+              {flag('config', 'URL or ConfigMap change')}
+              {flag('secret', 'Vault secret change')}
+              {flag('restart', 'Restart needed')}
+            </div>
+          </div>
+          <Evidence list={t.evidence} />
+          {t.kind === 'rhdh' && (
+            <div className="stack tight">
+              <h4>Plugin versions</h4>
+              {t.plugins.length > 0 && (
+                <Table columns={['Package', 'Version', 'Integrity (sha512)', '']} className="inputs">
+                  {t.plugins.map((p, i) => (
+                    <tr key={i}>
+                      {['package', 'version', 'integrity'].map((key) => (
+                        <td key={key} className={key}>
+                          <input
+                            aria-label={`${key} ${i + 1}`}
+                            value={p[key]}
+                            onChange={(e) => changeRow('plugins', i, { [key]: e.target.value })}
+                          />
+                        </td>
+                      ))}
+                      <td>
+                        <RemoveButton label={`Remove plugin ${i + 1}`} onClick={() => removeRow('plugins', i)} />
+                      </td>
+                    </tr>
                   ))}
-                  <td>
-                    <RemoveButton label={`Remove plugin ${i + 1}`} onClick={() => removeRow('plugins', i)} />
-                  </td>
-                </tr>
-              ))}
-            </Table>
+                </Table>
+              )}
+              <div>
+                <button
+                  onClick={() => change({ plugins: [...t.plugins, { package: '', version: '', integrity: '' }] })}
+                >
+                  Add a plugin
+                </button>
+              </div>
+            </div>
           )}
-          <div>
-            <button onClick={() => change({ plugins: [...t.plugins, { package: '', version: '', integrity: '' }] })}>
-              Add a plugin
-            </button>
-          </div>
-        </div>
-      )}
-      {showVariables && (
-        <div className="stack tight">
-          <h4>Variables</h4>
-          <p className="small muted">Never type the value of a secret here. Its name is enough.</p>
-          {t.variables.length > 0 && (
-            <Table columns={['Name', 'Type', 'Sensitive', 'Old name', ...ENVS, '']} className="inputs">
-              {t.variables.map((v, i) => (
-                <Variable
-                  key={i}
-                  n={i + 1}
-                  variable={v}
-                  change={(changes) => changeRow('variables', i, changes)}
-                  remove={() => removeRow('variables', i)}
-                />
-              ))}
-            </Table>
+          {showVariables && (
+            <div className="stack tight">
+              <h4>Variables</h4>
+              <p className="small muted">Never type the value of a secret here. Its name is enough.</p>
+              {t.variables.length > 0 && (
+                <Table columns={['Name', 'Type', 'Sensitive', 'Old name', ...ENVS, '']} className="inputs">
+                  {t.variables.map((v, i) => (
+                    <Variable
+                      key={i}
+                      n={i + 1}
+                      variable={v}
+                      change={(changes) => changeRow('variables', i, changes)}
+                      remove={() => removeRow('variables', i)}
+                    />
+                  ))}
+                </Table>
+              )}
+              <div className="row">
+                <button
+                  onClick={() =>
+                    change({ variables: [...t.variables, { name: '', type: 'A', sensitive: false, values: {} }] })
+                  }
+                >
+                  Add a setting
+                </button>
+                <button
+                  onClick={() =>
+                    change({ variables: [...t.variables, { name: '', type: 'B', sensitive: true, values: {} }] })
+                  }
+                >
+                  Add a secret
+                </button>
+              </div>
+            </div>
           )}
-          <div className="row">
-            <button
-              onClick={() =>
-                change({ variables: [...t.variables, { name: '', type: 'A', sensitive: false, values: {} }] })
-              }
-            >
-              Add a setting
-            </button>
-            <button
-              onClick={() =>
-                change({ variables: [...t.variables, { name: '', type: 'B', sensitive: true, values: {} }] })
-              }
-            >
-              Add a secret
-            </button>
-          </div>
         </div>
       )}
     </div>

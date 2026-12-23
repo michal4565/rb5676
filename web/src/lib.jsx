@@ -10,6 +10,13 @@ export const setTypedName = (name) => {
   localStorage.setItem('runbook-name', typedName);
 };
 
+// ---- Light or dark. Light is used until the person chooses.
+export const getTheme = () => localStorage.getItem('runbook-theme') || 'light';
+export const setTheme = (theme) => {
+  localStorage.setItem('runbook-theme', theme);
+  document.documentElement.dataset.theme = theme;
+};
+
 // ---- Server calls
 export async function api(method, url, body) {
   const isForm = body instanceof FormData;

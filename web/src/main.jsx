@@ -1,11 +1,11 @@
 // The frame around every screen: sign-in, menu, messages, and which screen belongs to which address.
 import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { X } from 'lucide-react';
+import { Moon, Sun, X } from 'lucide-react';
 import '@fontsource-variable/red-hat-text';
 import '@fontsource-variable/red-hat-mono';
 import './style.css';
-import { AppContext, Link, Page, State, api, getTypedName, setTypedName, useUrl } from './lib.jsx';
+import { AppContext, Link, Page, State, api, getTheme, getTypedName, setTheme, setTypedName, useUrl } from './lib.jsx';
 import { SignIn } from './signin.jsx';
 import { Releases } from './releases.jsx';
 import { EditRelease, NewRelease } from './release-form.jsx';
@@ -13,6 +13,7 @@ import { Runbook } from './runbook.jsx';
 import { DocumentPage, Documents } from './documents.jsx';
 import { History } from './history.jsx';
 import { Settings } from './settings.jsx';
+import { Usage } from './usage.jsx';
 
 const SCREENS = [
   [/^\/$/, () => <Releases />],
@@ -23,6 +24,7 @@ const SCREENS = [
   [/^\/documents\/([\w-]+)$/, (id) => <DocumentPage key={id} id={id} />],
   [/^\/history$/, () => <History />],
   [/^\/settings$/, () => <Settings />],
+  [/^\/usage$/, () => <Usage />],
 ];
 function Screen({ path }) {
   for (const [address, show] of SCREENS) {
@@ -42,6 +44,23 @@ const MENU = [
   ['/history', 'Deployment history', /^\/history/],
   ['/settings', 'Settings', /^\/settings/],
 ];
+
+const ADMIN_MENU = [['/usage', 'Usage', /^\/usage/]];
+
+function ThemeButton() {
+  const [theme, set] = useState(getTheme());
+  const other = theme === 'dark' ? 'light' : 'dark';
+  const Icon = other === 'dark' ? Moon : Sun;
+  const change = () => {
+    setTheme(other);
+    set(other);
+  };
+  return (
+    <button className="icon" aria-label={`Use the ${other} look`} title={`Use the ${other} look`} onClick={change}>
+      <Icon size={18} />
+    </button>
+  );
+}
 
 function StorageState({ storage }) {
   if (storage.mode === 'postgres-offline')
@@ -156,7 +175,7 @@ function App() {
           Orion <b>Runbook</b>
         </Link>
         <nav aria-label="Main">
-          {MENU.map(([to, label, isHere]) => (
+          {[...MENU, ...(shared.isAdmin ? ADMIN_MENU : [])].map(([to, label, isHere]) => (
             <Link key={to} to={to} aria-current={isHere.test(pathname) ? 'page' : undefined}>
               {label}
             </Link>
@@ -164,6 +183,7 @@ function App() {
         </nav>
         <div className="right">
           <StorageState storage={status.storage} />
+          <ThemeButton />
           <Person me={me} />
         </div>
       </header>
@@ -181,4 +201,5 @@ function App() {
     </AppContext.Provider>
   );
 }
+setTheme(getTheme());
 createRoot(document.getElementById('root')).render(<App />);

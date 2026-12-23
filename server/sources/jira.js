@@ -115,9 +115,39 @@ export async function fetchIssue(conf, key) {
   return normaliseIssue(await getJson('Jira', conf, `/rest/api/${conf.apiVersion}/issue/${key}?expand=names`));
 }
 
+/** Who the token belongs to. Fails with a clear message when Jira does not accept the sign-in. */
+export async function jiraAccount(conf) {
+  try {
+    const me = await getJson('Jira', conf, `/rest/api/${conf.apiVersion}/myself`);
+    return me.displayName || me.emailAddress || 'an account without a name';
+  } catch (e) {
+    if (![401, 404].includes(e.status)) throw e;
+    throw new SourceError(
+      e.status === 404
+        ? `There is no Jira at ${conf.base}. Check JIRA_BASE in the .env file. It should look like https://your-site.atlassian.net`
+        : `Jira did not accept the sign-in. JIRA_EMAIL must be the e-mail of your Atlassian account, the same one that works after "-u" in curl, and JIRA_PAT must be a token of that account.`,
+      e.status,
+    );
+  }
+}
+
+/** Jira answers "not found" for a wrong ID and also for a wrong sign-in. This finds out which one it is. */
+async function fetchRoot(conf, key) {
+  try {
+    return await fetchIssue(conf, key);
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    const account = await jiraAccount(conf);
+    throw new SourceError(
+      `Jira has no ticket ${key} that ${account} may see. Check the ID, or ask for access to that project.`,
+      404,
+    );
+  }
+}
+
 /** The release ticket and every ticket it links to or mentions. */
 export async function fetchRelease(conf, key, extraKeys = []) {
-  const root = await fetchIssue(conf, key);
+  const root = await fetchRoot(conf, key);
   const wanted = [
     ...new Set([
       ...root.links.map((l) => l.key),

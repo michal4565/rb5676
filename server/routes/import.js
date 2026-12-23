@@ -4,6 +4,7 @@ import { fetchMany, fetchRelease, normaliseIssue } from '../sources/jira.js';
 import { fetchPage, pageFromText, readPage } from '../sources/confluence.js';
 import { buildDraft } from '../runbook/analyse.js';
 import { redactDeep } from '../redact.js';
+import { remember } from './recent.js';
 
 /** Several Jira answers may be pasted one after another. */
 function parsePastedJira(text, rootKey) {
@@ -36,7 +37,7 @@ async function readConfluence(b, config, warnings) {
   return { page: { id: page.id, title: page.title, version: page.version }, ...found };
 }
 
-export function addImportRoutes(api, { config, settings, catalog }) {
+export function addImportRoutes(api, { store, config, settings, catalog }) {
   api.post('/import', async (req, res) => {
     const b = req.body || {};
     const errors = [];
@@ -71,6 +72,9 @@ export function addImportRoutes(api, { config, settings, catalog }) {
     else if (keysOnPage.length && config.jira.token)
       jira = { root: null, ...(await fetchMany(config.jira, keysOnPage)) };
     warnings.push(...(jira?.warnings || []));
+
+    // Remembered even when something failed, so a small mistake can be corrected without typing it all again.
+    await remember(store, req.user, b, jira?.root?.summary || conf?.section?.title);
 
     const sections = conf?.sections || [];
     if (!conf?.release && !jira) return res.json({ draft: null, sections, errors, warnings });

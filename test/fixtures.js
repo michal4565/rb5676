@@ -55,7 +55,7 @@ export const stepDoc = (ns = 'team-svcs-orion-000001') =>
   );
 
 /** Same shape as Config-Update.docx: large coloured text, [n] steps, a picture. */
-export const numberedDoc = (ns = 'teem-svcs-orion-000001') =>
+export const numberedDoc = (ns = 'teem-svcs-orion-000001', secret = '[ {"WS_MANAGER_TOKEN": "******"} ]') =>
   Packer.toBuffer(
     new Document({
       sections: [
@@ -84,9 +84,7 @@ export const numberedDoc = (ns = 'teem-svcs-orion-000001') =>
             new Paragraph('[2] Login into Vault to get User Token'),
             new Paragraph('curl --request POST $VAULT_ADDR/v1/auth/ldap/login/ID -o output.json   grep client_token'),
             new Paragraph('[4] Write Secrets'),
-            new Paragraph(
-              'curl --header "X-Vault-Token: $VAULT_TOKEN" --request POST --data \'{ "data": [ {"WS_MANAGER_TOKEN": "******"} ] }\'',
-            ),
+            new Paragraph(`curl --header "X-Vault-Token: $VAULT_TOKEN" --request POST --data '{ "data": ${secret} }'`),
           ],
         },
       ],

@@ -79,8 +79,12 @@ export function Runbook({ id }) {
             <RunbookHeader {...shared} onPrint={() => setPrinting(true)} />
             {shared.editable && rb.newerDocs.length > 0 && (
               <Note kind="warn" title="Newer procedures are available">
-                {rb.newerDocs.join(', ')} changed after this runbook was built. To use the new text, open{' '}
-                <Link to={`/runbooks/${id}/edit`}>Edit release</Link> and save.
+                {rb.newerDocs.join(', ')} changed after this runbook was built. Finished steps stay finished.{' '}
+                <button
+                  onClick={() => act('PUT', '/release', rb.release, 'The runbook now uses the newest procedures')}
+                >
+                  Use the new text
+                </button>
               </Note>
             )}
             {printing ? (
@@ -194,8 +198,13 @@ function Phases({ rb, part, open }) {
         const phases = rb.phases.filter((p) => p.when === when);
         if (!phases.length) return null;
         return (
-          <div key={when}>
-            <h2>{label}</h2>
+          <details key={when} open>
+            <summary>
+              {label}
+              <small className="num">
+                {phases.filter((p) => phaseStatus(p) === 'done').length}/{phases.length}
+              </small>
+            </summary>
             <ol>
               {phases.map((p) => {
                 const finished = p.steps.filter((s) => FINISHED.includes(s.status)).length;
@@ -212,7 +221,7 @@ function Phases({ rb, part, open }) {
                 );
               })}
             </ol>
-          </div>
+          </details>
         );
       })}
       <div>

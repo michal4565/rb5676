@@ -61,8 +61,12 @@ function pictureType(buffer) {
   return fail(400, 'Add a PNG or JPG picture.');
 }
 
-export function addRunbookRoutes(api, { store, settings, catalog, view }) {
+export function addRunbookRoutes(api, { store, settings, catalog, view, activity }) {
   const load = (id) => store.get('runbooks', id) || fail(404, 'Runbook not found');
+
+  /** The newest line of the runbook's own record also goes to the Usage page. */
+  const recordLast = (req, rb) =>
+    activity.record(req.user, 'runbook', `${rb.number}: ${rb.log.at(-1).text}`, `/runbooks/${rb.id}`);
 
   /** Changes one runbook and returns its new state. Two people saving at the same moment are handled one after the other. */
   const change = (makeChange) => async (req, res) => {
@@ -72,6 +76,7 @@ export function addRunbookRoutes(api, { store, settings, catalog, view }) {
       await makeChange(current, req.body, by, req);
       current.updatedAt = now();
     });
+    recordLast(req, rb);
     res.json(view.full(rb));
   };
 
@@ -116,10 +121,16 @@ export function addRunbookRoutes(api, { store, settings, catalog, view }) {
       return store.put('runbooks', rb.id, rb);
     };
     creating = creating.catch(() => {}).then(create);
-    res.status(201).json(view.full(await creating));
+    const rb = await creating;
+    recordLast(req, rb);
+    res.status(201).json(view.full(rb));
   });
 
-  api.get('/runbooks/:id', (req, res) => res.json(view.full(load(req.params.id))));
+  api.get('/runbooks/:id', (req, res) => {
+    const rb = load(req.params.id);
+    activity.recordView(req.user, `Opened ${rb.number} ${rb.release.title}`, `/runbooks/${rb.id}`);
+    res.json(view.full(rb));
+  });
 
   // ---- Release details
   api.put(
@@ -280,11 +291,13 @@ export function addRunbookRoutes(api, { store, settings, catalog, view }) {
       Object.assign(current, { closure: null, status: 'waiting', updatedAt: now() });
       log(current, by, `Reopened the runbook. ${reason}`);
     });
+    recordLast(req, rb);
     res.json(view.full(rb));
   });
 
   api.get('/runbooks/:id/export.docx', async (req, res) => {
     const rb = view.full(load(req.params.id));
+    activity.recordView(req.user, `Downloaded ${rb.number} as Word`, `/runbooks/${rb.id}`);
     const file = await toWord(rb, (id) => store.getAsset(id));
     res
       .type('application/vnd.openxmlformats-officedocument.wordprocessingml.document')

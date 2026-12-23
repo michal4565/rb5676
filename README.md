@@ -25,17 +25,23 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 2. **Procedures**: upload your Word files. See [docs/WORD-DOCUMENTS.md](docs/WORD-DOCUMENTS.md).
 3. **Settings**: enter the namespace, the backout owner and the missing service details.
 4. **Deployment history**: add the build that runs in PROD today for each service. Without it, a runbook cannot name the build to roll back to.
-5. **Jira and Confluence**: add the addresses and tokens to `.env`, then restart.
+5. **Jira and Confluence**: add the addresses and tokens to `.env`, restart, then choose **Test the connections** under Settings.
 
 ## Each release
 
-1. **Releases, New release**. Enter the release ticket. If there is a Confluence page, add its link and a text to look for, such as `December 29`.
+1. **Releases, New release**. Enter the Jira ticket number, the Confluence page number and a text to look for, such as `December 29`. The app remembers them for next time.
+
+   The page number is in Confluence under the menu "...", Page Information: the number after `pageId=`.
 2. Check what was found. Add variable names, build numbers and anything missing.
 3. **Build the runbook**, then fix what "Fix before PROD" lists.
 4. Work through the steps. Record each deployment in the table on the Overview.
 5. Developers and platform engineers add updates. Then sign off and close it.
 
-Changed a document or the ticket? Open **Edit release** and save. Finished steps stay finished.
+Changed a document? Open the runbook and choose **Use the new text**. Changed the ticket? Open **Edit release** and save. Finished steps stay finished.
+
+## Who uses it
+
+Administrators have a **Usage** page: how many people use the app now, today and this week, when each person was last here, and what each one did. The records are kept with the other data, and can be downloaded for Excel. They start on the day this version is installed.
 
 ## Without a connection to Jira or Confluence
 
@@ -50,11 +56,9 @@ curl -sS -H "Authorization: Bearer $CONF_PAT" -H "Accept: application/json" "$CO
 
 ## Company certificate or proxy
 
-If the app says the certificate of Jira or Confluence is not trusted, set these in the terminal before `npm start`:
+If the app says a certificate is not trusted, set `RUNBOOK_CA_FILE` in `.env` to the company certificate file. Do not use `NODE_TLS_REJECT_UNAUTHORIZED=0`: it turns off the check of every server.
 
-```powershell
-$env:NODE_EXTRA_CA_CERTS = "C:\path\to\company-ca.pem"
-```
+For a proxy, set this in the terminal before `npm start`:
 
 ```powershell
 $env:NODE_USE_ENV_PROXY = "1"; $env:HTTPS_PROXY = "http://proxy:8080"

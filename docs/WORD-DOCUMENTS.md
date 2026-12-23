@@ -8,9 +8,21 @@ The runbook is built from your own Word files. You do not convert anything.
 2. Drag all your `.docx` files onto **Drop your Word files here**, or click **Choose Word files** and select them all.
 3. Read the result. It shows, for each file, what it is used for and how many steps and pictures were found.
 4. Look at the table. If **Used for** is wrong, choose the right one from the list.
-5. Click a document name to see the steps that were found. Fix anything listed under **Problems found in your documents** in Word, then upload the file again.
+5. Click a document name to see the steps that were found.
 
 A file with the same name becomes the next version. To use a file with a new name, click **Replace** in its row.
+
+## Fix a problem
+
+Under the table, **Problems in your documents** lists what is wrong and how to fix it. "Must fix" can break something in PROD. "Check" is advice.
+
+1. Open the Word file, make the change and save it.
+2. Next to the problem, choose **Upload the fixed file**.
+3. The check runs by itself. A fixed problem leaves the list, and a green box names it.
+
+The app reads the copy you uploaded, not the file on your computer, so changing the file alone changes nothing here. **Check again** repeats the check. It also reads new files from the documents folder, if you use one.
+
+A runbook that was already built shows **Newer procedures are available**. Choose **Use the new text** there. Finished steps stay finished.
 
 ## File names that are recognized
 

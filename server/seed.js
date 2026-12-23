@@ -30,6 +30,11 @@ export async function seed(store, config) {
       await store.put('documents', old.id, { ...old, name: old.name.replace(/\.md$/, '') });
   }
 
+  await loadDocumentsFolder(store, config);
+}
+
+/** Reads the Word files in the documents folder. Files that did not change are skipped. */
+export async function loadDocumentsFolder(store, config) {
   for (const file of await filesIn(config.docsDir)) {
     try {
       const buffer = await fs.readFile(path.join(config.docsDir, file));

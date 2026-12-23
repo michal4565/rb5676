@@ -22,7 +22,6 @@ RUNBOOK_LDAP_SERVICE_PASSWORD=
 # RUNBOOK_LDAP_DOMAIN_SUFFIX=example.com
 
 # RUNBOOK_LDAP_SEARCH_FILTER=(sAMAccountName={username})
-# RUNBOOK_LDAP_CA_FILE=C:/certs/company-ca.pem
 # RUNBOOK_LDAP_TIMEOUT_MS=10000
 
 # Who may do what. Separate names with a comma.
@@ -41,7 +40,12 @@ RUNBOOK_SSO_DEFAULT_ROLE=reader
 # To try the app before the directory is set up, use this in place of all the lines above:
 # RUNBOOK_AUTH_MODE=off
 
-# --- Jira. Leave the token empty to paste the curl answer instead.
+# --- The company certificate (PEM file). Used for Jira, Confluence and the directory.
+# With it, NODE_TLS_REJECT_UNAUTHORIZED is not needed. Remove that line: it turns off the check of every server.
+# RUNBOOK_CA_FILE=C:/certs/company-ca.pem
+
+# --- Jira. Only the address of the site, without /rest/... after it.
+# The e-mail is the one that owns the token. Leave the token empty to paste the curl answer instead.
 JIRA_BASE=https://your-site.atlassian.net
 JIRA_EMAIL=
 JIRA_PAT=
@@ -61,7 +65,7 @@ HOST=127.0.0.1
 # RUNBOOK_DATA_DIR=./data
 # RUNBOOK_DOCS_DIR=./documents
 
-# NODE_EXTRA_CA_CERTS, NODE_USE_ENV_PROXY and HTTPS_PROXY must be set in the terminal, not here. See README.md.
+# NODE_USE_ENV_PROXY and HTTPS_PROXY must be set in the terminal, not here. See README.md.
 
 /.gitattributes
 * text=auto eol=lf
@@ -133,6 +137,7 @@ A saved runbook holds a copy of its steps, so a later change to a document does 
 | `server/runbook/` | Making, checking, showing and exporting a runbook |
 | `server/store/` | Saving: memory, local files, Postgres |
 | `server/catalog.js` | The first list of services, and the default settings |
+| `server/activity.js` | The record of who used the app and what they did, for the Usage page |
 | `server/redact.js` | Removes passwords and tokens from text |
 | `web/src/` | The screens (React), one file for each screen. Shared parts are in `lib.jsx` |
 | `starter-documents/` | Built-in examples, used until a real document is uploaded |
@@ -146,7 +151,8 @@ A saved runbook holds a copy of its steps, so a later change to a document does 
 4. A change is allowed by the server, not by hiding a button. Levels are checked in `server/auth/routes.js`.
 5. When something is not certain, show a warning and let a person decide. Never guess a build, a version or a sha512 value.
 6. Settings of the app start with `RUNBOOK_`.
-7. Only free, open source libraries.
+7. A new action that changes something also calls `activity.record(...)`, without secret values.
+8. Only free, open source libraries.
 
 ## Style
 
@@ -217,17 +223,23 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 2. **Procedures**: upload your Word files. See [docs/WORD-DOCUMENTS.md](docs/WORD-DOCUMENTS.md).
 3. **Settings**: enter the namespace, the backout owner and the missing service details.
 4. **Deployment history**: add the build that runs in PROD today for each service. Without it, a runbook cannot name the build to roll back to.
-5. **Jira and Confluence**: add the addresses and tokens to `.env`, then restart.
+5. **Jira and Confluence**: add the addresses and tokens to `.env`, restart, then choose **Test the connections** under Settings.
 
 ## Each release
 
-1. **Releases, New release**. Enter the release ticket. If there is a Confluence page, add its link and a text to look for, such as `December 29`.
+1. **Releases, New release**. Enter the Jira ticket number, the Confluence page number and a text to look for, such as `December 29`. The app remembers them for next time.
+
+   The page number is in Confluence under the menu "...", Page Information: the number after `pageId=`.
 2. Check what was found. Add variable names, build numbers and anything missing.
 3. **Build the runbook**, then fix what "Fix before PROD" lists.
 4. Work through the steps. Record each deployment in the table on the Overview.
 5. Developers and platform engineers add updates. Then sign off and close it.
 
-Changed a document or the ticket? Open **Edit release** and save. Finished steps stay finished.
+Changed a document? Open the runbook and choose **Use the new text**. Changed the ticket? Open **Edit release** and save. Finished steps stay finished.
+
+## Who uses it
+
+Administrators have a **Usage** page: how many people use the app now, today and this week, when each person was last here, and what each one did. The records are kept with the other data, and can be downloaded for Excel. They start on the day this version is installed.
 
 ## Without a connection to Jira or Confluence
 
@@ -242,11 +254,9 @@ curl -sS -H "Authorization: Bearer $CONF_PAT" -H "Accept: application/json" "$CO
 
 ## Company certificate or proxy
 
-If the app says the certificate of Jira or Confluence is not trusted, set these in the terminal before `npm start`:
+If the app says a certificate is not trusted, set `RUNBOOK_CA_FILE` in `.env` to the company certificate file. Do not use `NODE_TLS_REJECT_UNAUTHORIZED=0`: it turns off the check of every server.
 
-```powershell
-$env:NODE_EXTRA_CA_CERTS = "C:\path\to\company-ca.pem"
-```
+For a proxy, set this in the terminal before `npm start`:
 
 ```powershell
 $env:NODE_USE_ENV_PROXY = "1"; $env:HTTPS_PROXY = "http://proxy:8080"
@@ -376,7 +386,7 @@ Fill in these lines in `.env`, then restart the app. If another app of your team
 | `RUNBOOK_LDAP_BASE_DN` | Where people are searched, such as `DC=example,DC=com` |
 | `RUNBOOK_LDAP_SERVICE_DN`, `RUNBOOK_LDAP_SERVICE_PASSWORD` | Way 1, recommended: the service account that looks people up |
 | `RUNBOOK_LDAP_DOMAIN_SUFFIX` | Way 2, without a service account: people sign in as `id@this-domain` |
-| `RUNBOOK_LDAP_CA_FILE` | The company certificate file, if the server certificate is not trusted |
+| `RUNBOOK_CA_FILE` | The company certificate file, if the server certificate is not trusted |
 | `RUNBOOK_ADMINS` | Your own SOE ID, so that there is an administrator on the first day |
 
 If a setting is missing, the sign-in page names it.
@@ -387,7 +397,7 @@ If a setting is missing, the sign-in page names it.
 |---|---|
 | Reader | Look at everything, and write updates in a runbook |
 | Editor | Also make, run, sign off and close runbooks, and upload documents |
-| Administrator | Also change the settings, the service list and people's levels |
+| Administrator | Also change the settings, the service list and people's levels, and see the Usage page |
 
 The level is decided in this order:
 
@@ -413,7 +423,7 @@ The server window shows a line for each failed sign-in, with the reason.
 | On the sign-in page | Usual reason |
 |---|---|
 | Invalid user ID or password | Wrong password, a locked account, or the person is outside the base DN. The server window says which |
-| The directory server could not be trusted | Set `RUNBOOK_LDAP_CA_FILE` to the company certificate file |
+| The directory server could not be trusted | Set `RUNBOOK_CA_FILE` to the company certificate file |
 | The directory server could not be reached | Wrong address or port, no VPN, or a firewall |
 | The directory search failed | Wrong `RUNBOOK_LDAP_BASE_DN` |
 | Too many wrong passwords | Five wrong passwords. Wait 10 minutes |
@@ -429,9 +439,21 @@ The runbook is built from your own Word files. You do not convert anything.
 2. Drag all your `.docx` files onto **Drop your Word files here**, or click **Choose Word files** and select them all.
 3. Read the result. It shows, for each file, what it is used for and how many steps and pictures were found.
 4. Look at the table. If **Used for** is wrong, choose the right one from the list.
-5. Click a document name to see the steps that were found. Fix anything listed under **Problems found in your documents** in Word, then upload the file again.
+5. Click a document name to see the steps that were found.
 
 A file with the same name becomes the next version. To use a file with a new name, click **Replace** in its row.
+
+## Fix a problem
+
+Under the table, **Problems in your documents** lists what is wrong and how to fix it. "Must fix" can break something in PROD. "Check" is advice.
+
+1. Open the Word file, make the change and save it.
+2. Next to the problem, choose **Upload the fixed file**.
+3. The check runs by itself. A fixed problem leaves the list, and a green box names it.
+
+The app reads the copy you uploaded, not the file on your computer, so changing the file alone changes nothing here. **Check again** repeats the check. It also reads new files from the documents folder, if you use one.
+
+A runbook that was already built shows **Newer procedures are available**. Choose **Use the new text** there. Finished steps stay finished.
 
 ## File names that are recognized
 
@@ -3509,6 +3531,135 @@ if (option('--check')) {
   console.log(`${OUTPUT} written: ${changed.length} files.`);
 }
 
+/server/activity.js
+// Keeps a record of who used the app, when, and what they did. Administrators see it on the Usage page.
+// All events of one day are saved together, as the record activity/2026-12-22.
+import { ROLES } from './auth/people.js';
+
+const HOUR = 60 * 60 * 1000;
+export const AREAS = {
+  'sign-in': 'Sign-in',
+  refused: 'Refused sign-in',
+  view: 'Opened',
+  runbook: 'Runbook',
+  procedure: 'Procedure',
+  history: 'Deployment history',
+  settings: 'Settings',
+};
+
+/** The date on this server, such as 2026-12-22. */
+const dayOf = (date) =>
+  [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+const daysAgo = (days) => {
+  const date = new Date();
+  date.setDate(date.getDate() - days);
+  return dayOf(date);
+};
+const personKey = (e) => e.username || e.name;
+
+export class Activity {
+  constructor(store) {
+    this.store = store;
+    this.saving = Promise.resolve(); // one event after the other, so none is lost
+    this.lastView = new Map();
+  }
+
+  /** Saves one event. The person does not wait for it, and a failure here never stops their work. */
+  record(user, area, text, link = '') {
+    const at = new Date();
+    const id = dayOf(at);
+    const { username = '', name = '', role = '' } = user || {};
+    const event = { at: at.toISOString(), username, name, role, area, text: String(text).slice(0, 500), link };
+    this.saving = this.saving
+      .then(async () => {
+        const day = this.store.get('activity', id) || { day: id, events: [] };
+        day.events.push(event);
+        await this.store.put('activity', id, day);
+      })
+      .catch((e) => console.error(`The activity record could not be saved: ${e.message}`));
+    return this.saving;
+  }
+
+  /** Looking at the same page again within one hour is one visit. */
+  recordView(user, text, link) {
+    const key = `${personKey(user)} ${text}`;
+    if (Date.now() - (this.lastView.get(key) || 0) < HOUR) return;
+    if (this.lastView.size > 5000) this.lastView.clear();
+    this.lastView.set(key, Date.now());
+    this.record(user, 'view', text, link);
+  }
+
+  /** Every event of the last days, newest first. */
+  events(days) {
+    const from = daysAgo(days - 1);
+    return this.store
+      .list('activity')
+      .filter((d) => d.day >= from)
+      .flatMap((d) => d.events.map((e) => ({ ...e, day: d.day, areaLabel: AREAS[e.area] || e.area })))
+      .sort((a, b) => (a.at < b.at ? 1 : -1));
+  }
+
+  /** One line for each person, with what they did in these days. "known" is everybody who ever signed in. */
+  people(events, known) {
+    const byPerson = new Map(
+      known.map((p) => [
+        p.username,
+        { username: p.username, name: p.name, level: p.roleLabel, lastSeen: p.lastSignIn },
+      ]),
+    );
+    for (const e of events) {
+      const key = personKey(e);
+      if (!key || e.area === 'refused') continue;
+      const p = byPerson.get(key) || { username: e.username, name: e.name, level: ROLES[e.role] || '', lastSeen: '' };
+      byPerson.set(key, p);
+      if (e.at > (p.lastSeen || '')) p.lastSeen = e.at;
+      p.days = (p.days || new Set()).add(e.day);
+      if (e.area === 'sign-in') p.signIns = (p.signIns || 0) + 1;
+      else if (e.area === 'view') p.views = (p.views || 0) + 1;
+      else p.changes = (p.changes || 0) + 1;
+    }
+    return [...byPerson.values()]
+      .map((p) => ({ signIns: 0, views: 0, changes: 0, ...p, days: p.days?.size || 0 }))
+      .sort((a, b) => ((a.lastSeen || '') < (b.lastSeen || '') ? 1 : -1));
+  }
+}
+
+/** A cell that starts with = + - @ could run as a formula in Excel, so it gets a quote in front. */
+const csvCell = (value) =>
+  `"${String(value ?? '')
+    .replace(/^[=+\-@\t\r]/, "'$&")
+    .replaceAll('"', '""')}"`;
+
+export function addUsageRoutes(api, { activity, people }) {
+  const daysFrom = (req) => Math.min(Math.max(Number(req.query.days) || 30, 1), 3660);
+
+  api.get('/usage', (req, res) => {
+    const events = activity.events(daysFrom(req));
+    const list = activity.people(events, people.list());
+    const active = (from) => new Set(events.filter((e) => e.day >= from && e.area !== 'refused').map(personKey)).size;
+    res.json({
+      now: people.activeNow(),
+      today: active(daysAgo(0)),
+      week: active(daysAgo(6)),
+      total: list.length,
+      people: list,
+      areas: AREAS,
+      eventCount: events.length,
+      events: events.slice(0, 1000),
+    });
+  });
+
+  api.get('/usage.csv', (req, res) => {
+    const rows = activity
+      .events(daysFrom(req))
+      .map((e) => [e.at, e.name, e.username, ROLES[e.role] || '', e.areaLabel, e.text, e.link]);
+    const lines = [['Time (UTC)', 'Name', 'SOE ID', 'Level', 'Area', 'What', 'Page'], ...rows];
+    // The first character tells Excel that the file is UTF-8.
+    res.type('text/csv').attachment('orion-runbook-usage.csv');
+    res.send(`\uFEFF${lines.map((line) => line.map(csvCell).join(',')).join('\r\n')}\r\n`);
+  });
+}
+
 /server/app.js
 // Joins the parts of the server. Each file in routes/ holds the addresses for one subject.
 import path from 'node:path';
@@ -3522,6 +3673,8 @@ import { addDocumentRoutes } from './routes/documents.js';
 import { addImportRoutes } from './routes/import.js';
 import { addRunbookRoutes } from './routes/runbooks.js';
 import { addHistoryRoutes } from './routes/history.js';
+import { addRecentRoutes } from './routes/recent.js';
+import { Activity, addUsageRoutes } from './activity.js';
 
 export async function createApp({ store, config }) {
   const app = express();
@@ -3554,18 +3707,21 @@ export async function createApp({ store, config }) {
   const shared = {
     store,
     config,
+    activity: new Activity(store),
     settings: () => ({ ...DEFAULT_SETTINGS, ...store.get('app', 'settings') }),
     catalog: () => store.get('app', 'catalog')?.items || DEFAULT_CATALOG,
   };
   shared.view = new RunbookView(shared);
 
-  await addAuth(api, shared); // everything below needs a sign-in
+  shared.people = await addAuth(api, shared); // everything below needs a sign-in
   api.use(readBody);
   addSettingsRoutes(api, shared);
   addDocumentRoutes(api, shared);
   addImportRoutes(api, shared);
   addRunbookRoutes(api, shared);
   addHistoryRoutes(api, shared);
+  addRecentRoutes(api, shared);
+  addUsageRoutes(api, shared);
   api.use((req, res) => res.status(404).json({ error: 'Not found' }));
 
   // The web pages. Every other address gets the same page, which then shows the right screen.
@@ -3958,6 +4114,14 @@ export class People {
     return this.store.get('auth', 'users')[session.username] || null;
   }
 
+  /** The people who used the app in the last 15 minutes. */
+  activeNow() {
+    const recent = Object.values(this.store.get('auth', 'sessions')).filter(
+      (s) => Date.now() - Date.parse(s.seenAt) < 15 * 60000,
+    );
+    return new Set(recent.map((s) => s.username)).size;
+  }
+
   signOut(token) {
     return this.store.update('auth', 'sessions', (sessions) => {
       delete sessions[hash(token)];
@@ -4000,7 +4164,9 @@ const PAUSE_MINUTES = 10;
 /** A Reader may look at everything and write an update. All other changes need an Editor. */
 const READER_MAY_POST = [/^\/auth\//, /^\/runbooks\/[\w-]+\/updates$/];
 /** These change how the app itself works. */
-const ADMIN_ONLY = [/^\/settings$/, /^\/catalog$/, /^\/people(\/|$)/];
+const ADMIN_ONLY = [/^\/settings$/, /^\/catalog$/, /^\/people(\/|$)/, /^\/usage/, /^\/connections$/];
+/** Most people may look at the settings, but not at who uses the app. */
+const ADMIN_ONLY_TO_READ = [/^\/people/, /^\/usage/];
 
 const readCookie = (req) => new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]+)`).exec(req.get('cookie') || '')?.[1] || '';
 const isHttps = (req) => req.secure || req.get('x-forwarded-proto')?.split(',')[0].trim() === 'https';
@@ -4017,7 +4183,7 @@ const WHY_FAILED = {
   429: 'paused after too many wrong passwords',
 };
 
-export async function addAuth(api, { store, config }) {
+export async function addAuth(api, { store, config, activity }) {
   const { auth } = config;
   const people = await new People(store, auth).open();
 
@@ -4122,8 +4288,14 @@ export async function addAuth(api, { store, config }) {
         );
       setCookie(req, res, await people.signIn(person, role));
       console.log(`SIGN-IN  ${person.username}, ${person.name}, ${ROLES[role]}, ${req.ip}`);
+      activity.record({ ...person, role }, 'sign-in', 'Signed in');
       res.json({ ok: true });
     } catch (e) {
+      activity.record(
+        { username: typedId(username) },
+        'refused',
+        `Could not sign in: ${WHY_FAILED[e.status] || 'directory problem'}`,
+      );
       console.warn(
         `SIGN-IN FAILED  ${typedId(username)}, ${WHY_FAILED[e.status] || 'the directory could not be used (see the line above)'}, ${req.ip}`,
       );
@@ -4135,6 +4307,7 @@ export async function addAuth(api, { store, config }) {
     if (auth.mode === 'ldap' && req.user) {
       await people.signOut(readCookie(req));
       console.log(`SIGN-OUT  ${req.user.username}, ${req.user.name}`);
+      activity.record(req.user, 'sign-in', 'Signed out');
     }
     res.clearCookie(COOKIE).json({ ok: true });
   });
@@ -4144,7 +4317,7 @@ export async function addAuth(api, { store, config }) {
     if (!req.user) return res.status(401).json({ error: 'Please sign in to continue.', signIn: true });
     const { role } = req.user;
     const changes = !['GET', 'HEAD'].includes(req.method);
-    const adminOnly = (changes || req.path.startsWith('/people')) && ADMIN_ONLY.some((re) => re.test(req.path));
+    const adminOnly = (changes ? ADMIN_ONLY : ADMIN_ONLY_TO_READ).some((re) => re.test(req.path));
     const needs =
       adminOnly && role !== 'admin'
         ? 'Administrator'
@@ -4167,8 +4340,15 @@ export async function addAuth(api, { store, config }) {
     console.log(
       `ACCESS LEVEL  ${req.params.username}: ${role ? ROLES[role] : 'from the directory groups'}, by ${req.user.username}`,
     );
+    activity.record(
+      req.user,
+      'settings',
+      `Set the level of ${req.params.username} to ${role ? ROLES[role] : 'the directory groups'}`,
+      '/settings',
+    );
     res.json(people.list());
   });
+  return people;
 }
 
 /** Whose name goes in the activity record. */
@@ -4298,7 +4478,15 @@ import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const absolute = (folder) => path.resolve(ROOT, folder);
-const url = (value) => (value || '').trim().replace(/\/+$/, '');
+/**
+ * Keeps only the address of the server. A longer one, copied from a curl command or from the
+ * browser, is accepted too: https://site/rest/api/3/issue/ becomes https://site
+ */
+const url = (value) =>
+  (value || '')
+    .trim()
+    .replace(/\/(rest|browse|display|spaces|pages|x)(\/.*)?$/i, '')
+    .replace(/\/+$/, '');
 const list = (value) =>
   String(value || '')
     .split(',')
@@ -4334,7 +4522,7 @@ function readAuth(env) {
     bindTemplate: get('LDAP_BIND_TEMPLATE'),
     searchFilter: get('LDAP_SEARCH_FILTER') || '(sAMAccountName={username})',
     tlsVerify: !/^(0|false|no|off)$/i.test(get('LDAP_TLS_VERIFY')),
-    caFile: get('LDAP_CA_FILE'),
+    caFile: get('LDAP_CA_FILE') || get('CA_FILE'),
     timeoutMs: Number(get('LDAP_TIMEOUT_MS')) || 10000,
     mockUsers: env.NODE_ENV === 'production' ? [] : readMockUsers(get('LDAP_MOCK_USERS')),
   };
@@ -4368,6 +4556,7 @@ export function loadConfig(env = process.env) {
     docsDir: absolute(env.RUNBOOK_DOCS_DIR || 'documents'),
     starterDir: absolute('starter-documents'),
     databaseUrl: env.DATABASE_URL || '',
+    caFile: env.RUNBOOK_CA_FILE || '', // the company certificate, for Jira, Confluence and the directory
     auth: readAuth(env),
     jira: {
       base: url(env.JIRA_BASE),
@@ -4387,7 +4576,8 @@ export function loadConfig(env = process.env) {
 }
 
 /server/documents/checks.js
-// Looks for mistakes in the documents themselves. The Procedures page lists them.
+// Looks for mistakes in the documents themselves. The Procedures page lists them, with how to fix each one.
+// The checks run on the newest text every time, so a problem is gone as soon as a corrected file is uploaded.
 import { textOf } from '../html.js';
 import { ROLES } from './roles.js';
 
@@ -4396,46 +4586,51 @@ export function checkDocs(docs) {
   const out = [];
   const spaces = new Map();
   for (const role of Object.keys(ROLES).filter((r) => r !== 'reference')) {
-    const same = docs.filter((d) => d.role === role).map((d) => d.name);
+    const same = docs.filter((d) => d.role === role);
     if (same.length > 1)
       out.push({
         level: 'warn',
-        doc: same.join(', '),
+        docs: same,
         text: `Two or more documents are used for "${ROLES[role]}". The runbook will show the steps of all of them.`,
+        fix: 'Keep one. Choose Stop using for the other one, or change what it is used for.',
       });
   }
   for (const d of docs) {
     const text = textOf(d.html);
     for (const m of text.matchAll(/(?:\s-n|--namespace)[\s=]+([a-z0-9][a-z0-9-]{4,})/g)) {
       if (!spaces.has(m[1])) spaces.set(m[1], new Set());
-      spaces.get(m[1]).add(d.name);
+      spaces.get(m[1]).add(d);
     }
     if (/v1\/kv|X-Vault-Token/i.test(text) && /"data"\s*:\s*\[/.test(text)) {
       out.push({
         level: 'stop',
-        doc: d.name,
+        docs: [d],
         text: 'The Vault write command sends "data" as a list [ ]. Vault KV version 2 expects one object { }. Check this before anyone runs it.',
+        fix: 'In Word, change "data": [ ... ] to "data": { ... } in the Vault command.',
       });
     }
     if (/X-Vault-Token/i.test(text) && /--request\s+POST/i.test(text)) {
       out.push({
         level: 'warn',
-        doc: d.name,
+        docs: [d],
         text: 'A Vault POST replaces the whole secret. Any key left out of the command is dropped from the new version. List the existing key names first, or use PATCH.',
+        fix: 'In Word, add a step before it that lists the key names, or use PATCH with the header Content-Type: application/merge-patch+json. Then write PATCH in the command.',
       });
     }
     if (/\bone TAB\b|indent[^.\n]{0,30}\btab\b/i.test(text)) {
       out.push({
         level: 'warn',
-        doc: d.name,
+        docs: [d],
         text: 'The document says to indent YAML with a TAB. YAML does not allow tabs. Say "two spaces" instead.',
+        fix: 'In Word, replace "one TAB" with "two spaces".',
       });
     }
     if (/output\.json/.test(text) && /client_token/.test(text) && !/rm\s+(-f\s+)?output\.json/.test(text)) {
       out.push({
         level: 'warn',
-        doc: d.name,
+        docs: [d],
         text: 'The Vault login writes a live token to output.json and the document never deletes that file. Add a clean-up step.',
+        fix: 'In Word, add the command rm -f output.json after the token is used.',
       });
     }
   }
@@ -4446,11 +4641,12 @@ export function checkDocs(docs) {
     if (near.length)
       out.push({
         level: 'stop',
-        doc: [...new Set(near.flatMap((n) => [...spaces.get(n)]))].join(', '),
+        docs: [...new Set(near.flatMap((n) => [...spaces.get(n)]))],
         text: `Your documents use different spellings of the namespace: ${near.join(' and ')}. Only one can be right.`,
+        fix: 'In Word, use Find and Replace to write the right namespace in all of them.',
       });
   }
-  return out;
+  return out.map((p) => ({ ...p, docs: p.docs.map(({ id, name }) => ({ id, name })) }));
 }
 
 /server/documents/import.js
@@ -4966,6 +5162,8 @@ export const clean = (html) =>
   });
 
 /server/index.js
+import fs from 'node:fs';
+import tls from 'node:tls';
 import { loadConfig } from './config.js';
 import { Store } from './store/index.js';
 import { createApp } from './app.js';
@@ -4993,6 +5191,25 @@ if (!onlyThisComputer && auth.mode === 'off')
 if (!onlyThisComputer && auth.ldap.mockUsers.length)
   stopWith(
     'Refusing to start: RUNBOOK_LDAP_MOCK_USERS are test sign-ins for this computer only, but HOST lets other computers connect.',
+  );
+
+if (config.caFile) {
+  try {
+    const certificate = fs.readFileSync(config.caFile, 'utf8');
+    if (tls.setDefaultCACertificates)
+      tls.setDefaultCACertificates([
+        ...tls.getCACertificates('default'),
+        ...tls.getCACertificates('extra'),
+        certificate,
+      ]);
+    else console.warn('RUNBOOK_CA_FILE needs Node.js 22.19 or newer. Set NODE_EXTRA_CA_CERTS in the terminal instead.');
+  } catch (e) {
+    stopWith(`RUNBOOK_CA_FILE could not be used: ${e.message}`);
+  }
+}
+if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0')
+  console.warn(
+    'NODE_TLS_REJECT_UNAUTHORIZED=0: no certificate is checked, so passwords and tokens could be read by others. Set RUNBOOK_CA_FILE and remove this line.',
   );
 
 const store = await new Store(config).open();
@@ -5094,10 +5311,11 @@ export function redactDeep(value) {
 /server/routes/documents.js
 // The procedure documents (Word files) and their pictures.
 import multer from 'multer';
-import { fail, oneOf } from '../helpers.js';
+import { fail, now, oneOf } from '../helpers.js';
 import { checkDocs } from '../documents/checks.js';
 import { importDocument } from '../documents/import.js';
 import { ROLES } from '../documents/roles.js';
+import { loadDocumentsFolder } from '../seed.js';
 import { who } from '../auth/routes.js';
 
 const MB = 1024 * 1024;
@@ -5110,12 +5328,20 @@ const brief = ({ html, steps, notes, ...d }) => ({
   pictures: (html.match(/<img /g) || []).length,
 });
 
-export function addDocumentRoutes(api, { store }) {
+export function addDocumentRoutes(api, { store, config, activity }) {
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 40 * MB, files: 20 } });
 
-  api.get('/documents', (req, res) => {
+  const overview = () => {
     const docs = store.list('documents').filter((d) => !d.archived);
-    res.json({ documents: docs.map(brief), problems: checkDocs(docs.filter((d) => !d.starter)) });
+    return { documents: docs.map(brief), problems: checkDocs(docs.filter((d) => !d.starter)), checkedAt: now() };
+  };
+  api.get('/documents', (req, res) => res.json(overview()));
+
+  /** The button "Check again". It also reads files that were changed in the documents folder. */
+  api.post('/documents/check', async (req, res) => {
+    who(req);
+    await loadDocumentsFolder(store, config);
+    res.json(overview());
   });
 
   api.get('/documents/:id', (req, res) => {
@@ -5149,6 +5375,7 @@ export function addDocumentRoutes(api, { store }) {
         if (replaced && replaced.id !== doc.id)
           await store.put('documents', replaced.id, { ...replaced, archived: true });
         results.push({ ...brief(doc), name, ok: true, unchanged });
+        if (!unchanged) activity.record(req.user, 'procedure', `Uploaded ${name}`, `/documents/${doc.id}`);
       } catch (e) {
         if (!e.status) console.error(`Could not read ${name}: ${e.message}`);
         results.push({
@@ -5165,10 +5392,13 @@ export function addDocumentRoutes(api, { store }) {
 
   api.patch('/documents/:id', async (req, res) => {
     who(req);
+    const { archived } = req.body;
     const doc = await store.update('documents', req.params.id, (d) => {
       if (req.body.role) d.role = oneOf(req.body.role, Object.keys(ROLES), 'document type');
       if ('archived' in req.body) d.archived = !!req.body.archived;
     });
+    const what = archived ? `Stopped using ${doc.name}` : `${doc.name} is now used for ${ROLES[doc.role]}`;
+    activity.record(req.user, 'procedure', what, `/documents/${doc.id}`);
     res.json(brief(doc));
   });
 
@@ -5186,7 +5416,7 @@ import { ENVS, changeNumber, dateOrEmpty, fail, now, oneOf, str } from '../helpe
 import { redact } from '../redact.js';
 import { who } from '../auth/routes.js';
 
-export function addHistoryRoutes(api, { store, catalog, view }) {
+export function addHistoryRoutes(api, { store, catalog, view, activity }) {
   api.get('/history', (req, res) => res.json(view.history()));
 
   api.post('/history', async (req, res) => {
@@ -5206,7 +5436,9 @@ export function addHistoryRoutes(api, { store, catalog, view }) {
       by,
       at: `${day}T00:00:00.000Z`,
     };
-    res.status(201).json(await store.put('history', entry.id, entry));
+    await store.put('history', entry.id, entry);
+    activity.record(req.user, 'history', `Added ${entry.targetId} build ${entry.build} in ${entry.env}`, '/history');
+    res.status(201).json(entry);
   });
 }
 
@@ -5217,6 +5449,7 @@ import { fetchMany, fetchRelease, normaliseIssue } from '../sources/jira.js';
 import { fetchPage, pageFromText, readPage } from '../sources/confluence.js';
 import { buildDraft } from '../runbook/analyse.js';
 import { redactDeep } from '../redact.js';
+import { remember } from './recent.js';
 
 /** Several Jira answers may be pasted one after another. */
 function parsePastedJira(text, rootKey) {
@@ -5249,7 +5482,7 @@ async function readConfluence(b, config, warnings) {
   return { page: { id: page.id, title: page.title, version: page.version }, ...found };
 }
 
-export function addImportRoutes(api, { config, settings, catalog }) {
+export function addImportRoutes(api, { store, config, settings, catalog }) {
   api.post('/import', async (req, res) => {
     const b = req.body || {};
     const errors = [];
@@ -5285,6 +5518,9 @@ export function addImportRoutes(api, { config, settings, catalog }) {
       jira = { root: null, ...(await fetchMany(config.jira, keysOnPage)) };
     warnings.push(...(jira?.warnings || []));
 
+    // Remembered even when something failed, so a small mistake can be corrected without typing it all again.
+    await remember(store, req.user, b, jira?.root?.summary || conf?.section?.title);
+
     const sections = conf?.sections || [];
     if (!conf?.release && !jira) return res.json({ draft: null, sections, errors, warnings });
 
@@ -5304,6 +5540,44 @@ export function addImportRoutes(api, { config, settings, catalog }) {
       warnings: [...warnings, ...found],
     });
   });
+}
+
+/server/routes/recent.js
+// Remembers what each person entered on the New release page, so nobody has to type it twice.
+import { docId } from '../documents/import.js';
+import { redact } from '../redact.js';
+import { now, str } from '../helpers.js';
+
+const FIELDS = ['jiraKey', 'confluenceUrl', 'query', 'endText'];
+const KEEP = 8;
+const recordId = (user) => `person-${docId(user.username || user.name || 'anyone')}`;
+
+export function addRecentRoutes(api, { store }) {
+  /** Newest first. Somebody who is new here gets the page number that the team used last. */
+  api.get('/recent', (req, res) => {
+    const mine = store.get('recent', recordId(req.user))?.entries || [];
+    const newest = store
+      .list('recent')
+      .flatMap((r) => r.entries)
+      .filter((e) => e.confluenceUrl)
+      .sort((a, b) => (a.at < b.at ? 1 : -1))[0];
+    res.json({ entries: mine, teamPage: newest?.confluenceUrl || '' });
+  });
+
+  api.delete('/recent', async (req, res) => {
+    await store.put('recent', recordId(req.user), { entries: [] });
+    res.json({ entries: [], teamPage: '' });
+  });
+}
+
+/** The same ticket and page are kept once, with the newest texts. */
+export async function remember(store, user, sent, title) {
+  const entry = Object.fromEntries(FIELDS.map((key) => [key, redact(str(sent[key], 400)).text]));
+  if (!entry.jiraKey && !entry.confluenceUrl) return;
+  const old = store.get('recent', recordId(user))?.entries || [];
+  const isSame = (e) => ['jiraKey', 'confluenceUrl', 'query'].every((key) => e[key] === entry[key]);
+  const entries = [{ ...entry, title: str(title, 200), at: now() }, ...old.filter((e) => !isSame(e))].slice(0, KEEP);
+  await store.put('recent', recordId(user), { entries });
 }
 
 /server/routes/runbooks.js
@@ -5370,8 +5644,12 @@ function pictureType(buffer) {
   return fail(400, 'Add a PNG or JPG picture.');
 }
 
-export function addRunbookRoutes(api, { store, settings, catalog, view }) {
+export function addRunbookRoutes(api, { store, settings, catalog, view, activity }) {
   const load = (id) => store.get('runbooks', id) || fail(404, 'Runbook not found');
+
+  /** The newest line of the runbook's own record also goes to the Usage page. */
+  const recordLast = (req, rb) =>
+    activity.record(req.user, 'runbook', `${rb.number}: ${rb.log.at(-1).text}`, `/runbooks/${rb.id}`);
 
   /** Changes one runbook and returns its new state. Two people saving at the same moment are handled one after the other. */
   const change = (makeChange) => async (req, res) => {
@@ -5381,6 +5659,7 @@ export function addRunbookRoutes(api, { store, settings, catalog, view }) {
       await makeChange(current, req.body, by, req);
       current.updatedAt = now();
     });
+    recordLast(req, rb);
     res.json(view.full(rb));
   };
 
@@ -5425,10 +5704,16 @@ export function addRunbookRoutes(api, { store, settings, catalog, view }) {
       return store.put('runbooks', rb.id, rb);
     };
     creating = creating.catch(() => {}).then(create);
-    res.status(201).json(view.full(await creating));
+    const rb = await creating;
+    recordLast(req, rb);
+    res.status(201).json(view.full(rb));
   });
 
-  api.get('/runbooks/:id', (req, res) => res.json(view.full(load(req.params.id))));
+  api.get('/runbooks/:id', (req, res) => {
+    const rb = load(req.params.id);
+    activity.recordView(req.user, `Opened ${rb.number} ${rb.release.title}`, `/runbooks/${rb.id}`);
+    res.json(view.full(rb));
+  });
 
   // ---- Release details
   api.put(
@@ -5589,11 +5874,13 @@ export function addRunbookRoutes(api, { store, settings, catalog, view }) {
       Object.assign(current, { closure: null, status: 'waiting', updatedAt: now() });
       log(current, by, `Reopened the runbook. ${reason}`);
     });
+    recordLast(req, rb);
     res.json(view.full(rb));
   });
 
   api.get('/runbooks/:id/export.docx', async (req, res) => {
     const rb = view.full(load(req.params.id));
+    activity.recordView(req.user, `Downloaded ${rb.number} as Word`, `/runbooks/${rb.id}`);
     const file = await toWord(rb, (id) => store.getAsset(id));
     res
       .type('application/vnd.openxmlformats-officedocument.wordprocessingml.document')
@@ -5620,15 +5907,19 @@ import { docId } from '../documents/import.js';
 import { ROLES } from '../documents/roles.js';
 import { redact } from '../redact.js';
 import { who } from '../auth/routes.js';
+import { jiraAccount } from '../sources/jira.js';
+import { confluenceAccount } from '../sources/confluence.js';
 
 const clean = (value, max) => redact(str(value, max)).text;
 
-export function addSettingsRoutes(api, { store, config, settings, catalog }) {
+export function addSettingsRoutes(api, { store, config, settings, catalog, activity }) {
   api.get('/status', (req, res) =>
     res.json({
       storage: store.status(),
       jira: !!(config.jira.base && config.jira.token),
       confluence: !!(config.confluence.base && config.confluence.token),
+      jiraAddress: config.jira.base,
+      confluenceAddress: config.confluence.base,
       roles: ROLES,
       labels: {
         step: STEP_STATUS,
@@ -5640,6 +5931,20 @@ export function addSettingsRoutes(api, { store, config, settings, catalog }) {
       envs: ENVS,
     }),
   );
+
+  /** Settings, "Test the connections": signs in to both and says as whom. */
+  api.post('/connections', async (req, res) => {
+    const test = (account) =>
+      account.then(
+        (name) => ({ ok: true, text: `Connected as ${name}` }),
+        (e) => ({ ok: false, text: e.status ? e.message : 'The test failed. See the server window.' }),
+      );
+    const [jira, confluence] = await Promise.all([
+      test(jiraAccount(config.jira)),
+      test(confluenceAccount(config.confluence)),
+    ]);
+    res.json({ jira, confluence });
+  });
 
   api.get('/settings', (req, res) => res.json(settings()));
   api.put('/settings', async (req, res) => {
@@ -5653,7 +5958,9 @@ export function addSettingsRoutes(api, { store, config, settings, catalog }) {
     if (b.deployOrder) s.deployOrder = oneOf(b.deployOrder, ['services-first', 'rhdh-first'], 'order');
     if (Array.isArray(b.signoffs))
       s.signoffs = [...new Set(b.signoffs.map((x) => str(x, 60)).filter(Boolean))].slice(0, 12);
-    res.json(await store.put('app', 'settings', s));
+    await store.put('app', 'settings', s);
+    activity.record(req.user, 'settings', 'Changed the settings', '/settings');
+    res.json(s);
   });
 
   api.get('/catalog', (req, res) => res.json(catalog()));
@@ -5678,6 +5985,7 @@ export function addSettingsRoutes(api, { store, config, settings, catalog }) {
     });
     if (new Set(items.map((i) => i.id)).size !== items.length) fail(400, 'Two services have the same name.');
     await store.put('app', 'catalog', { items });
+    activity.record(req.user, 'settings', `Changed the list of services (${items.length})`, '/settings');
     res.json(items);
   });
 }
@@ -7215,6 +7523,11 @@ export async function seed(store, config) {
       await store.put('documents', old.id, { ...old, name: old.name.replace(/\.md$/, '') });
   }
 
+  await loadDocumentsFolder(store, config);
+}
+
+/** Reads the Word files in the documents folder. Files that did not change are skipped. */
+export async function loadDocumentsFolder(store, config) {
   for (const file of await filesIn(config.docsDir)) {
     try {
       const buffer = await fs.readFile(path.join(config.docsDir, file));
@@ -7231,16 +7544,46 @@ import { getJson, SourceError } from './http.js';
 import { dom, esc, textOf } from '../html.js';
 import { findKeys } from './jira.js';
 
-/** Accepts a page link or a page number. Only the number or title is used, never the host. */
+/** Accepts a page number, or any kind of page link. Only the number or title is used, never the host. */
 export function pageRef(input) {
   const s = String(input || '').trim();
-  if (/^\d+$/.test(s)) return { id: s };
   const id =
-    s.match(/[?&]pageId=(\d+)/)?.[1] || s.match(/\/pages\/(\d+)/)?.[1] || s.match(/\/pages\/[^/]+\/(\d+)/)?.[1];
+    s.match(/^\d+$/)?.[0] ||
+    s.match(/pageId=(\d+)/i)?.[1] ||
+    s.match(/\/pages\/(?:[^/]+\/)?(\d+)/)?.[1] ||
+    shortLinkId(s);
   if (id) return { id };
   const m = s.match(/\/display\/([^/?#]+)\/([^/?#]+)/);
   if (m) return { space: decodeURIComponent(m[1]), title: decodeURIComponent(m[2].replace(/\+/g, ' ')) };
-  throw new SourceError('This is not a Confluence page link or page number.', 400);
+  const numbers = s.match(/\d{6,}/g) || []; // for example PAGE_ID="123456789"
+  if (numbers.length === 1) return { id: numbers[0] };
+  throw new SourceError(
+    'There is no page number in this. On the Confluence page open the menu "...", choose Page Information, and copy the number after pageId= in the address.',
+    400,
+  );
+}
+
+/** Confluence's short links, /x/AbCd, hold the page number as base64, with the lowest byte first. */
+function shortLinkId(link) {
+  const code = link.match(/\/x\/([\w-]{3,11})\/?$/)?.[1];
+  if (!code) return '';
+  const bytes = Buffer.from(code.replace(/-/g, '/').replace(/_/g, '+'), 'base64');
+  return String(bytes.reduceRight((number, byte) => number * 256 + byte, 0));
+}
+
+/** Who the token belongs to. */
+export async function confluenceAccount(conf) {
+  try {
+    const me = await getJson('Confluence', conf, '/rest/api/user/current');
+    if (me.type === 'anonymous') throw new SourceError('Confluence did not accept the token. Check CONF_PAT.', 401);
+    return me.displayName || me.username || 'an account without a name';
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    throw new SourceError(
+      `There is no Confluence at ${conf.base}. Check CONF_BASE in the .env file. The address often ends in /confluence.`,
+      404,
+    );
+  }
 }
 
 const cache = new Map();
@@ -7251,7 +7594,12 @@ export async function fetchPage(conf, input) {
   if (hit && Date.now() - hit.at < 60000) return hit.page;
   const expand = 'expand=body.storage,body.view,version,space';
   let raw;
-  if (ref.id) raw = await getJson('Confluence', conf, `/rest/api/content/${ref.id}?${expand}`);
+  if (ref.id)
+    raw = await getJson('Confluence', conf, `/rest/api/content/${ref.id}?${expand}`).catch(async (e) => {
+      if (e.status !== 404) throw e;
+      const account = await confluenceAccount(conf);
+      throw new SourceError(`Confluence has no page ${ref.id} that ${account} may see. Check the number.`, 404);
+    });
   else {
     const r = await getJson(
       'Confluence',
@@ -7556,6 +7904,7 @@ export function readPage(page, { query = '', endText = '', sectionId = '' } = {}
 }
 
 /server/sources/http.js
+// Reads JSON from Jira or Confluence, and turns every failure into a message that says what to do.
 export class SourceError extends Error {
   constructor(message, status = 502) {
     super(message);
@@ -7584,7 +7933,7 @@ export async function getJson(source, conf, pathAndQuery) {
   } catch (e) {
     const code = e.cause?.code || e.name;
     const hint = /CERT|SELF_SIGNED|ISSUER/.test(code)
-      ? ' The company certificate is not trusted: set NODE_EXTRA_CA_CERTS.'
+      ? ' The company certificate is not trusted: set RUNBOOK_CA_FILE in the .env file.'
       : /ENOTFOUND|ECONN|Timeout|UND_ERR/.test(code)
         ? ' Check the VPN, the address and the proxy settings.'
         : '';
@@ -7595,9 +7944,13 @@ export async function getJson(source, conf, pathAndQuery) {
       `${source} sent a redirect, usually to a sign-in page. Check the address and that the token is still valid.`,
     );
   if (res.status === 401)
-    throw new SourceError(`${source} rejected the token (401). Create a new token and update .env.`);
+    throw new SourceError(
+      `${source} did not accept the sign-in (401). Check the token${conf.auth === 'basic' ? ' and the e-mail' : ''} in the .env file, or create a new token.`,
+      401,
+    );
   if (res.status === 403) throw new SourceError(`Your account may not read this in ${source} (403).`);
-  if (res.status === 404) throw new SourceError(`${source} could not find it, or your account may not see it (404).`);
+  if (res.status === 404)
+    throw new SourceError(`${source} could not find it, or your account may not see it (404).`, 404);
   if (!res.ok) throw new SourceError(`${source} answered with an error (${res.status}).`);
   try {
     return await res.json();
@@ -7724,9 +8077,39 @@ export async function fetchIssue(conf, key) {
   return normaliseIssue(await getJson('Jira', conf, `/rest/api/${conf.apiVersion}/issue/${key}?expand=names`));
 }
 
+/** Who the token belongs to. Fails with a clear message when Jira does not accept the sign-in. */
+export async function jiraAccount(conf) {
+  try {
+    const me = await getJson('Jira', conf, `/rest/api/${conf.apiVersion}/myself`);
+    return me.displayName || me.emailAddress || 'an account without a name';
+  } catch (e) {
+    if (![401, 404].includes(e.status)) throw e;
+    throw new SourceError(
+      e.status === 404
+        ? `There is no Jira at ${conf.base}. Check JIRA_BASE in the .env file. It should look like https://your-site.atlassian.net`
+        : `Jira did not accept the sign-in. JIRA_EMAIL must be the e-mail of your Atlassian account, the same one that works after "-u" in curl, and JIRA_PAT must be a token of that account.`,
+      e.status,
+    );
+  }
+}
+
+/** Jira answers "not found" for a wrong ID and also for a wrong sign-in. This finds out which one it is. */
+async function fetchRoot(conf, key) {
+  try {
+    return await fetchIssue(conf, key);
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    const account = await jiraAccount(conf);
+    throw new SourceError(
+      `Jira has no ticket ${key} that ${account} may see. Check the ID, or ask for access to that project.`,
+      404,
+    );
+  }
+}
+
 /** The release ticket and every ticket it links to or mentions. */
 export async function fetchRelease(conf, key, extraKeys = []) {
-  const root = await fetchIssue(conf, key);
+  const root = await fetchRoot(conf, key);
   const wanted = [
     ...new Set([
       ...root.links.map((l) => l.key),
@@ -8030,6 +8413,8 @@ export class Store {
 | Procedures | `documents.jsx` |
 | Deployment history | `history.jsx` |
 | Settings, people | `settings.jsx` |
+| Choosing services, and editing one in Settings | `services.jsx` |
+| Usage, for administrators | `usage.jsx` |
 
 ## How screens work
 
@@ -8040,10 +8425,11 @@ export class Store {
 
 ## Look
 
-- Calm and dense, like an operations console. White sections with a thin border, small corners, no decoration.
+- Calm and clear. White sections with a thin border and rounded corners, no decoration.
+- Light is the default. The button in the top bar changes to dark, and the choice is kept in the browser.
 - A state is an icon and a word (`<State>`), never only a color.
 - Colors, fonts and sizes come from the top of `style.css`. Do not write a color anywhere else.
-- Check light and dark, a phone width of 390, and printing.
+- The app is used on laptops and desktops only. Check widths of 1366 and 1920, light and dark, and printing.
 
 /skills/change-the-steps.md
 # Add a kind of document, or change where steps go
@@ -8597,6 +8983,7 @@ import { PNG, issues, pageStorage, numberedDoc, stepDoc } from './fixtures.js';
 
 let dir, store, server, fake, base, config;
 const seenAuth = [];
+let jiraSignIn = true;
 const listen = (h) =>
   new Promise((r) => {
     const s = http.createServer(h).listen(0, '127.0.0.1', () => r(s));
@@ -8626,6 +9013,7 @@ before(async () => {
       res.writeHead(c, { 'content-type': 'application/json' });
       res.end(JSON.stringify(j));
     };
+    if (req.url.endsWith('/rest/api/3/myself')) return jiraSignIn ? send(200, { displayName: 'Pat' }) : send(401, {});
     const key = req.url.match(/\/rest\/api\/3\/issue\/([\w-]+)/)?.[1];
     if (key) return issues[key] ? send(200, issues[key]) : send(404, {});
     if (/\/wiki\/rest\/api\/content\/77\?/.test(req.url))
@@ -8693,6 +9081,32 @@ test('one source failing does not stop the other; pasted answers work', async ()
   });
   assert.match(r.body.errors[0].message, /not found/);
   assert.ok(r.body.sections.length >= 2 && r.body.draft.jiraKey === 'DEMO-500');
+});
+
+test('a missing ticket and a wrong sign-in are told apart', async () => {
+  const read = async () => JSON.stringify((await call('POST', '/api/import', { jiraKey: 'DEMO-404' })).body);
+  assert.match(await read(), /DEMO-404/);
+  assert.doesNotMatch(await read(), /JIRA_EMAIL/);
+  jiraSignIn = false; // Jira Cloud answers 404 for a ticket when the sign-in is wrong
+  assert.match(await read(), /JIRA_EMAIL/);
+  const { jira } = (await call('POST', '/api/connections')).body;
+  assert.equal(jira.ok, false);
+  jiraSignIn = true;
+  assert.equal((await call('POST', '/api/connections')).body.jira.ok, true);
+});
+
+test('what a person entered is remembered', async () => {
+  const lee = { 'X-User': 'Lee' };
+  const sent = { jiraKey: 'DEMO-500', confluenceUrl: '77', query: 'December 29', endText: 'the end' };
+  await call('POST', '/api/import', sent, lee);
+  await call('POST', '/api/import', sent, lee);
+  const { entries } = (await call('GET', '/api/recent', null, lee)).body;
+  assert.equal(entries.length, 1, 'the same entry is kept once');
+  for (const [key, value] of Object.entries(sent)) assert.equal(entries[0][key], value);
+  const other = (await call('GET', '/api/recent', null, { 'X-User': 'Kim' })).body;
+  assert.deepEqual([other.entries, other.teamPage], [[], '77'], 'somebody new gets only the page number');
+  await call('DELETE', '/api/recent', null, lee);
+  assert.deepEqual((await call('GET', '/api/recent', null, lee)).body.entries, []);
 });
 
 test('creates one runbook with the right parts in the right order', async () => {
@@ -8827,6 +9241,24 @@ test('an uploaded document replaces the starter and progress is kept', async () 
     ).status,
     409,
   );
+});
+
+test('a problem disappears when the fixed document is uploaded', async () => {
+  const list = async () => (await call('GET', '/api/documents')).body;
+  const before = (await list()).problems.find((p) => p.level === 'stop' && /one object/.test(p.text));
+  assert.ok(before.fix);
+  const form = new FormData();
+  form.append('replaces', before.docs[0].id);
+  form.append(
+    'files',
+    new Blob([await numberedDoc(undefined, '{"WS_MANAGER_TOKEN": "******"}')]),
+    'Config-Update.docx',
+  );
+  assert.equal((await call('POST', '/api/documents', form)).body[0].ok, true);
+  assert.ok(!(await list()).problems.some((p) => p.text === before.text));
+  const again = await call('POST', '/api/documents/check');
+  assert.equal(again.status, 200);
+  assert.ok(again.body.checkedAt);
 });
 
 test('closing needs reasons, then feeds the next runbook', async () => {
@@ -8984,7 +9416,7 @@ export const stepDoc = (ns = 'team-svcs-orion-000001') =>
   );
 
 /** Same shape as Config-Update.docx: large coloured text, [n] steps, a picture. */
-export const numberedDoc = (ns = 'teem-svcs-orion-000001') =>
+export const numberedDoc = (ns = 'teem-svcs-orion-000001', secret = '[ {"WS_MANAGER_TOKEN": "******"} ]') =>
   Packer.toBuffer(
     new Document({
       sections: [
@@ -9013,9 +9445,7 @@ export const numberedDoc = (ns = 'teem-svcs-orion-000001') =>
             new Paragraph('[2] Login into Vault to get User Token'),
             new Paragraph('curl --request POST $VAULT_ADDR/v1/auth/ldap/login/ID -o output.json   grep client_token'),
             new Paragraph('[4] Write Secrets'),
-            new Paragraph(
-              'curl --header "X-Vault-Token: $VAULT_TOKEN" --request POST --data \'{ "data": [ {"WS_MANAGER_TOKEN": "******"} ] }\'',
-            ),
+            new Paragraph(`curl --header "X-Vault-Token: $VAULT_TOKEN" --request POST --data '{ "data": ${secret} }'`),
           ],
         },
       ],
@@ -9222,6 +9652,7 @@ function browser() {
     }
     return { status: res.status, body: await res.json() };
   };
+  call.cookie = () => cookie;
   call.signIn = (username, password = PEOPLE[username]?.password) =>
     call('POST', '/auth/login', { username, password });
   return call;
@@ -9294,6 +9725,28 @@ test('an administrator sets a level by hand; it applies at once and is kept', as
   await pat('PATCH', '/people/ab99999', { role: '' });
   await alex.signIn('ab99999');
   assert.equal((await alex('GET', '/auth/me')).body.user.role, 'reader');
+});
+
+test('administrators see who used the app and what they did', async () => {
+  const pat = browser();
+  const alex = browser();
+  await alex.signIn('ab99999', 'wrong');
+  await alex.signIn('ab99999');
+  await pat.signIn('zz00001');
+  assert.equal((await alex('GET', '/usage')).status, 403);
+  assert.equal((await alex('GET', '/usage.csv')).status, 403);
+  const usage = (await pat('GET', '/usage?days=7')).body;
+  assert.ok(usage.now >= 2 && usage.today >= 3);
+  const sam = usage.people.find((p) => p.username === 'jd12345');
+  assert.deepEqual([sam.name, sam.days], ['Sam Rivera', 1]);
+  assert.ok(sam.changes >= 1);
+  const refused = usage.events.find((e) => e.area === 'refused');
+  assert.ok(refused);
+  const saved = JSON.stringify(usage);
+  assert.doesNotMatch(saved, /Right-Horse|"wrong"/, 'a password is never in the record');
+  const csv = await fetch(`${base}/usage.csv`, { headers: { cookie: pat.cookie() } });
+  assert.match(csv.headers.get('content-type'), /csv/);
+  assert.match(await csv.text(), /"Sam Rivera"/);
 });
 
 test('refused: wrong password, unknown ID, disabled account, two people with one ID', async () => {
@@ -9375,6 +9828,7 @@ test('test sign-ins work on a laptop and are ignored in production', async () =>
 /test/parts.test.js
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { loadConfig } from '../server/config.js';
 import { checkDocs } from '../server/documents/checks.js';
 import { guessRole } from '../server/documents/roles.js';
 import { parseSteps } from '../server/documents/steps.js';
@@ -9525,12 +9979,24 @@ test('Confluence: rendered pages and plain text ranges', () => {
   assert.equal(normDates('Release 12/04/2026'), normDates('release Dec 4'));
 });
 
+test('addresses in .env may be longer than needed', () => {
+  const { jira, confluence } = loadConfig({
+    JIRA_BASE: 'https://site.example/rest/api/3/issue/',
+    CONF_BASE: 'https://c.example/confluence/pages/viewpage.action',
+  });
+  assert.deepEqual([jira.base, confluence.base], ['https://site.example', 'https://c.example/confluence']);
+});
+
 test('Confluence links', () => {
   assert.deepEqual(pageRef('https://c.example/confluence/pages/viewpage.action?pageId=319&spaceKey=C1#x'), {
     id: '319',
   });
   assert.deepEqual(pageRef('https://c.example/display/AB/My+Page'), { space: 'AB', title: 'My Page' });
-  assert.throws(() => pageRef('hello'));
+  assert.deepEqual(pageRef('https://c.example/confluence/spaces/AB/pages/319/My+Page'), { id: '319' });
+  assert.deepEqual(pageRef(' 1234567890 '), { id: '1234567890' });
+  assert.deepEqual(pageRef('PAGE_ID="1234567890"'), { id: '1234567890' });
+  assert.deepEqual(pageRef('https://c.example/confluence/x/PwE'), { id: '319' }, 'a short link holds the number');
+  assert.throws(() => pageRef('hello'), /Page Information/);
 });
 
 test('service names match the way they are written', () => {
@@ -9750,7 +10216,7 @@ test('works through a Postgres outage and copies changes when it returns', async
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="light" />
     <title>Orion Runbook</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   </head>
@@ -9766,8 +10232,22 @@ test('works through a Postgres outage and copies changes when it returns', async
 /web/src/documents.jsx
 // The procedures. People bring Word files; one row for each kind of procedure shows which file is used.
 import { useRef, useState } from 'react';
-import { Upload } from 'lucide-react';
-import { Html, Link, Loaded, Note, Page, Section, State, Table, api, fmtDate, useApp, useLoad } from './lib.jsx';
+import { RefreshCw, Upload } from 'lucide-react';
+import {
+  Html,
+  Link,
+  Loaded,
+  Note,
+  Page,
+  Section,
+  State,
+  Table,
+  api,
+  fmtDate,
+  fmtTime,
+  useApp,
+  useLoad,
+} from './lib.jsx';
 
 const WORD = '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
@@ -9839,6 +10319,20 @@ export function Documents() {
   const [results, setResults] = useState([]);
   const [busy, setBusy] = useState(false);
 
+  const [fixed, setFixed] = useState([]);
+
+  /** Shows the newest problems, and says which of the earlier ones are gone. */
+  const showNewest = (next) => {
+    const left = new Set(next.problems.map((p) => p.text));
+    setFixed((state.data?.problems || []).filter((p) => !left.has(p.text)).map((p) => p.text));
+    state.set(next);
+  };
+  const checkAgain = async () => {
+    setBusy(true);
+    const next = await run(() => api('POST', '/documents/check'), 'Checked again');
+    setBusy(false);
+    if (next) showNewest(next);
+  };
   const upload = async (files, extra = {}) => {
     const form = new FormData();
     for (const [name, value] of Object.entries(extra)) form.append(name, value);
@@ -9848,7 +10342,8 @@ export function Documents() {
     setBusy(false);
     if (answer) {
       setResults(answer);
-      state.reload();
+      const next = await run(() => api('GET', '/documents'));
+      if (next) showNewest(next);
     }
   };
   const change = async (doc, body, done) => {
@@ -9957,7 +10452,7 @@ export function Documents() {
         </Note>
       )}
       <Loaded state={state}>
-        {({ documents, problems }) => (
+        {({ documents, problems, checkedAt }) => (
           <>
             <Section flush>
               <Table columns={['Used for', 'Word document', 'Steps', 'Pictures', 'Steps with TBD', '']}>
@@ -9967,27 +10462,78 @@ export function Documents() {
                 })}
               </Table>
             </Section>
-            {problems.length > 0 && (
-              <Section title="Problems found in your documents" flush>
-                <Table columns={['Importance', 'Problem', 'Document']}>
-                  {problems.map((p) => (
-                    <tr key={p.text}>
-                      <td className="nowrap">
-                        <State kind={p.level === 'stop' ? 'bad' : 'warn'}>
-                          {p.level === 'stop' ? 'Must fix' : 'Check'}
-                        </State>
-                      </td>
-                      <td>{p.text}</td>
-                      <td>{p.doc}</td>
-                    </tr>
-                  ))}
-                </Table>
-              </Section>
-            )}
+            <Problems
+              problems={problems}
+              fixed={fixed}
+              checkedAt={checkedAt}
+              busy={busy}
+              canEdit={canEdit}
+              onCheck={checkAgain}
+              onUpload={(files, doc) => upload(files, { replaces: doc.id })}
+            />
           </>
         )}
       </Loaded>
     </Page>
+  );
+}
+
+function Problems({ problems, fixed, checkedAt, busy, canEdit, onCheck, onUpload }) {
+  const mustFix = problems.filter((p) => p.level === 'stop').length;
+  return (
+    <Section
+      title={problems.length ? `Problems in your documents (${problems.length})` : 'No problems in your documents'}
+      about={`${mustFix ? `${mustFix} must be fixed. ` : ''}Last checked ${fmtTime(checkedAt)}.`}
+      actions={
+        canEdit && (
+          <button disabled={busy} onClick={onCheck}>
+            <RefreshCw size={16} aria-hidden="true" />
+            {busy ? 'Checking' : 'Check again'}
+          </button>
+        )
+      }
+    >
+      {fixed.length > 0 && (
+        <Note kind="good" title={`${fixed.length} fixed`} role="status">
+          <ul>
+            {fixed.map((text) => (
+              <li key={text}>{text}</li>
+            ))}
+          </ul>
+        </Note>
+      )}
+      {problems.length > 0 && (
+        <p className="muted">
+          Fix the Word file, save it, then choose <b>Upload the fixed file</b>. The check runs by itself and the problem
+          disappears from this list.
+        </p>
+      )}
+      <ul className="problems">
+        {problems.map((p) => (
+          <li key={p.text + p.docs[0].id}>
+            <State kind={p.level === 'stop' ? 'bad' : 'warn'}>{p.level === 'stop' ? 'Must fix' : 'Check'}</State>
+            <div>
+              <p>{p.text}</p>
+              <p>
+                <b>How to fix:</b> {p.fix}
+              </p>
+              {p.docs.map((doc) => (
+                <div key={doc.id} className="row">
+                  <Link to={`/documents/${doc.id}`}>{doc.name}</Link>
+                  {canEdit && (
+                    <ChooseWord
+                      label="Upload the fixed file"
+                      disabled={busy}
+                      onFiles={(files) => onUpload(files, doc)}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
 
@@ -10211,6 +10757,13 @@ export const getTypedName = () => typedName;
 export const setTypedName = (name) => {
   typedName = name.trim();
   localStorage.setItem('runbook-name', typedName);
+};
+
+// ---- Light or dark. Light is used until the person chooses.
+export const getTheme = () => localStorage.getItem('runbook-theme') || 'light';
+export const setTheme = (theme) => {
+  localStorage.setItem('runbook-theme', theme);
+  document.documentElement.dataset.theme = theme;
 };
 
 // ---- Server calls
@@ -10482,11 +11035,11 @@ export function SaveInput({ value, onSave, ...rest }) {
 // The frame around every screen: sign-in, menu, messages, and which screen belongs to which address.
 import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { X } from 'lucide-react';
+import { Moon, Sun, X } from 'lucide-react';
 import '@fontsource-variable/red-hat-text';
 import '@fontsource-variable/red-hat-mono';
 import './style.css';
-import { AppContext, Link, Page, State, api, getTypedName, setTypedName, useUrl } from './lib.jsx';
+import { AppContext, Link, Page, State, api, getTheme, getTypedName, setTheme, setTypedName, useUrl } from './lib.jsx';
 import { SignIn } from './signin.jsx';
 import { Releases } from './releases.jsx';
 import { EditRelease, NewRelease } from './release-form.jsx';
@@ -10494,6 +11047,7 @@ import { Runbook } from './runbook.jsx';
 import { DocumentPage, Documents } from './documents.jsx';
 import { History } from './history.jsx';
 import { Settings } from './settings.jsx';
+import { Usage } from './usage.jsx';
 
 const SCREENS = [
   [/^\/$/, () => <Releases />],
@@ -10504,6 +11058,7 @@ const SCREENS = [
   [/^\/documents\/([\w-]+)$/, (id) => <DocumentPage key={id} id={id} />],
   [/^\/history$/, () => <History />],
   [/^\/settings$/, () => <Settings />],
+  [/^\/usage$/, () => <Usage />],
 ];
 function Screen({ path }) {
   for (const [address, show] of SCREENS) {
@@ -10523,6 +11078,23 @@ const MENU = [
   ['/history', 'Deployment history', /^\/history/],
   ['/settings', 'Settings', /^\/settings/],
 ];
+
+const ADMIN_MENU = [['/usage', 'Usage', /^\/usage/]];
+
+function ThemeButton() {
+  const [theme, set] = useState(getTheme());
+  const other = theme === 'dark' ? 'light' : 'dark';
+  const Icon = other === 'dark' ? Moon : Sun;
+  const change = () => {
+    setTheme(other);
+    set(other);
+  };
+  return (
+    <button className="icon" aria-label={`Use the ${other} look`} title={`Use the ${other} look`} onClick={change}>
+      <Icon size={18} />
+    </button>
+  );
+}
 
 function StorageState({ storage }) {
   if (storage.mode === 'postgres-offline')
@@ -10637,7 +11209,7 @@ function App() {
           Orion <b>Runbook</b>
         </Link>
         <nav aria-label="Main">
-          {MENU.map(([to, label, isHere]) => (
+          {[...MENU, ...(shared.isAdmin ? ADMIN_MENU : [])].map(([to, label, isHere]) => (
             <Link key={to} to={to} aria-current={isHere.test(pathname) ? 'page' : undefined}>
               {label}
             </Link>
@@ -10645,6 +11217,7 @@ function App() {
         </nav>
         <div className="right">
           <StorageState storage={status.storage} />
+          <ThemeButton />
           <Person me={me} />
         </div>
       </header>
@@ -10662,13 +11235,15 @@ function App() {
     </AppContext.Provider>
   );
 }
+setTheme(getTheme());
 createRoot(document.getElementById('root')).render(<App />);
 
 /web/src/release-form.jsx
 // Making a release: read it from Jira and Confluence, check it, build the runbook.
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 import { Field, Link, Loaded, Note, Page, Section, Table, api, go, useApp, useLoad } from './lib.jsx';
+import { ServicePicker } from './services.jsx';
 
 const NO_SOURCE = { jiraKey: '', confluenceUrl: '', query: '', endText: '', jiraText: '', confluenceText: '' };
 const EMPTY_RELEASE = {
@@ -10709,6 +11284,14 @@ const readDraft = () => {
   }
 };
 
+const fromEntry = ({ jiraKey = '', confluenceUrl = '', query = '', endText = '' }) => ({
+  ...NO_SOURCE,
+  jiraKey,
+  confluenceUrl,
+  query,
+  endText,
+});
+
 export function NewRelease() {
   const { status, run, canEdit } = useApp();
   const [kept] = useState(readDraft);
@@ -10716,6 +11299,14 @@ export function NewRelease() {
   const [found, setFound] = useState(kept.found || null);
   const [release, setRelease] = useState(kept.release || null);
   const [busy, setBusy] = useState(false);
+  const recent = useLoad('/recent');
+  const { entries = [], teamPage = '' } = recent.data || {};
+  // Start with what this person entered last time.
+  useEffect(() => {
+    if (!recent.data) return;
+    const last = recent.data.entries[0] || { confluenceUrl: recent.data.teamPage };
+    setSource((now) => (Object.values(now).some(Boolean) ? now : fromEntry(last)));
+  }, [recent.data]);
   useEffect(() => {
     try {
       sessionStorage.setItem(DRAFT, JSON.stringify({ source, found, release }));
@@ -10737,12 +11328,19 @@ export function NewRelease() {
     if (answer) {
       setFound(answer);
       setRelease(answer.draft);
+      recent.reload();
     }
   };
   const startAgain = () => {
     setFound(null);
     setRelease(null);
-    setSource(NO_SOURCE);
+    setSource(fromEntry(entries[0] || { confluenceUrl: teamPage }));
+  };
+  const forget = async () => {
+    if (await run(() => api('DELETE', '/recent'), 'Your earlier entries were removed')) {
+      setSource(NO_SOURCE);
+      recent.reload();
+    }
   };
   const create = async () => {
     const rb = await run(() => api('POST', '/runbooks', release), 'Runbook created');
@@ -10764,7 +11362,20 @@ export function NewRelease() {
       back={<Link to="/">Releases</Link>}
       actions={(found || release) && <button onClick={startAgain}>Start again</button>}
     >
-      <Section title="Where the release is described">
+      <Section title="1. Find the release" about="What you enter is remembered for next time.">
+        {entries.length > 1 && (
+          <div className="recent">
+            <span className="small muted">Used before:</span>
+            {entries.slice(0, 5).map((e) => (
+              <button key={e.at} type="button" className="chip" title={e.title} onClick={() => setSource(fromEntry(e))}>
+                {[e.jiraKey, e.query].filter(Boolean).join(', ') || `Page ${e.confluenceUrl}`}
+              </button>
+            ))}
+            <button type="button" className="plain small" onClick={forget}>
+              Clear
+            </button>
+          </div>
+        )}
         <form
           className="stack"
           onSubmit={(e) => {
@@ -10772,10 +11383,15 @@ export function NewRelease() {
             read();
           }}
         >
-          <div className="fields">
-            <Field label="Release ticket in Jira (RFP)">{input('jiraKey', { placeholder: 'ABC-12345' })}</Field>
-            <Field label="Confluence page, link or number">
-              {input('confluenceUrl', { placeholder: 'https://.../viewpage.action?pageId=123' })}
+          <div className="fields fill">
+            <Field label="Jira ticket number (RFP)" hint={status.jiraAddress && `From ${status.jiraAddress}`}>
+              {input('jiraKey', { placeholder: 'ABC-12345' })}
+            </Field>
+            <Field
+              label="Confluence page number"
+              hint={status.confluenceAddress && `From ${status.confluenceAddress}. A page link works too.`}
+            >
+              {input('confluenceUrl', { placeholder: '123456789' })}
             </Field>
             <Field label="Text to look for on the page" hint="A title or a date, such as December 29">
               {input('query')}
@@ -10896,9 +11512,9 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
     [targets[index], targets[index + by]] = [targets[index + by], targets[index]];
     set({ targets });
   };
-  const addTarget = (id) => {
+  const newTarget = (id) => {
     const { name, kind } = services.data.find((c) => c.id === id);
-    const target = {
+    return {
       id,
       name,
       kind,
@@ -10912,12 +11528,9 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
       plugins: [],
       notes: '',
     };
-    // Services go before RHDH, because that is the deployment order.
-    const firstRhdh = r.targets.findIndex((t) => t.kind === 'rhdh');
-    const at = kind === 'service' && firstRhdh >= 0 ? firstRhdh : r.targets.length;
-    set({ targets: r.targets.toSpliced(at, 0, target) });
   };
-  const notUsed = (services.data || []).filter((c) => !r.targets.some((t) => t.id === c.id));
+  // A service that stays chosen keeps everything that was entered for it.
+  const chooseTargets = (ids) => set({ targets: ids.map((id) => r.targets.find((t) => t.id === id) || newTarget(id)) });
   const save = async () => {
     setBusy(true);
     await onSave();
@@ -10926,7 +11539,7 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
 
   return (
     <>
-      <Section title="Release details">
+      <Section title="2. Check the release details">
         <div className="fields">
           <Field label="Release name" wide>
             {text('title', { required: true })}
@@ -10978,33 +11591,30 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
         </label>
       </Section>
 
-      <Section title="What is deployed" about="In this order. Tick what has to change and list the names.">
-        {!r.targets.length && <Note kind="warn">Nothing is selected yet. Add RHDH or a service below.</Note>}
+      <Section
+        title={`3. What is deployed (${r.targets.length})`}
+        about="In this order. Open a row to tick what has to change and list the names."
+        actions={
+          services.data && (
+            <ServicePicker services={services.data} chosen={r.targets.map((t) => t.id)} onDone={chooseTargets} />
+          )
+        }
+      >
+        {!r.targets.length && <Note kind="warn">Nothing is chosen yet.</Note>}
         {r.targets.map((t, i) => (
           <Target
             key={t.id}
             target={t}
+            place={i + 1}
             set={(next) => setTarget(i, next)}
             remove={() => removeTarget(i)}
             up={i > 0 && (() => moveTarget(i, -1))}
             down={i < r.targets.length - 1 && (() => moveTarget(i, 1))}
           />
         ))}
-        <div className="narrow">
-          <Field label="Add RHDH or a service">
-            <select value="" onChange={(e) => addTarget(e.target.value)}>
-              <option value="">Choose</option>
-              {notUsed.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
       </Section>
 
-      <Section title="Database">
+      <Section title="4. Database">
         <label className="check">
           <input
             type="checkbox"
@@ -11057,7 +11667,8 @@ const RemoveButton = ({ label, onClick }) => (
 );
 
 /** One service, or RHDH, with its build, plugins and variables. */
-function Target({ target: t, set, remove, up, down }) {
+function Target({ target: t, place, set, remove, up, down }) {
+  const [open, setOpen] = useState(false);
   const change = (changes) => set({ ...t, ...changes });
   const changeRow = (listName, index, changes) =>
     change({ [listName]: t[listName].map((x, i) => (i === index ? { ...x, ...changes } : x)) });
@@ -11072,14 +11683,31 @@ function Target({ target: t, set, remove, up, down }) {
       {label}
     </label>
   );
+  const count = (list, one, many) => list.length > 0 && `${list.length} ${list.length === 1 ? one : many}`;
+  const summary = [
+    t.jiras.join(', '),
+    t.flags.config && 'settings change',
+    t.flags.secret && 'secrets change',
+    t.flags.restart && 'restart',
+    count(t.plugins, 'plugin', 'plugins'),
+    count(t.variables, 'variable', 'variables'),
+  ].filter(Boolean);
   const showVariables = t.flags.config || t.flags.secret || t.variables.length > 0;
   return (
     <div className="target">
       <header>
-        <div>
-          <h3>{t.name}</h3>
-          {t.jiras.length > 0 && <span className="muted small">{t.jiras.join(', ')}</span>}
-        </div>
+        <button type="button" className="opener" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+          <span className="place num">{place}</span>
+          <span>
+            <b>{t.name}</b>
+            <small className="muted">{summary.join(', ') || 'Only the build changes'}</small>
+          </span>
+        </button>
+        <label className="build-field">
+          <span className="small">Build</span>
+          <input value={t.build} placeholder="Add later" onChange={(e) => change({ build: e.target.value })} />
+        </label>
         <div className="row tight">
           <button
             className="icon"
@@ -11102,83 +11730,86 @@ function Target({ target: t, set, remove, up, down }) {
           <RemoveButton label={`Remove ${t.name}`} onClick={remove} />
         </div>
       </header>
-      <div className="row wide-gap">
-        <Field label="Build number">
-          <input value={t.build} placeholder="Can be added later" onChange={(e) => change({ build: e.target.value })} />
-        </Field>
-        <Field label="Branch">
-          <input value={t.branch} onChange={(e) => change({ branch: e.target.value })} />
-        </Field>
-        <div className="row flags">
-          {flag('config', 'URL or ConfigMap change')}
-          {flag('secret', 'Vault secret change')}
-          {flag('restart', 'Restart needed')}
-        </div>
-      </div>
-      <Evidence list={t.evidence} />
-      {t.kind === 'rhdh' && (
-        <div className="stack tight">
-          <h4>Plugin versions</h4>
-          {t.plugins.length > 0 && (
-            <Table columns={['Package', 'Version', 'Integrity (sha512)', '']} className="inputs">
-              {t.plugins.map((p, i) => (
-                <tr key={i}>
-                  {['package', 'version', 'integrity'].map((key) => (
-                    <td key={key} className={key}>
-                      <input
-                        aria-label={`${key} ${i + 1}`}
-                        value={p[key]}
-                        onChange={(e) => changeRow('plugins', i, { [key]: e.target.value })}
-                      />
-                    </td>
+      {open && (
+        <div className="stack inside">
+          <div className="row wide-gap">
+            <Field label="Branch">
+              <input value={t.branch} onChange={(e) => change({ branch: e.target.value })} />
+            </Field>
+            <div className="row flags">
+              {flag('config', 'URL or ConfigMap change')}
+              {flag('secret', 'Vault secret change')}
+              {flag('restart', 'Restart needed')}
+            </div>
+          </div>
+          <Evidence list={t.evidence} />
+          {t.kind === 'rhdh' && (
+            <div className="stack tight">
+              <h4>Plugin versions</h4>
+              {t.plugins.length > 0 && (
+                <Table columns={['Package', 'Version', 'Integrity (sha512)', '']} className="inputs">
+                  {t.plugins.map((p, i) => (
+                    <tr key={i}>
+                      {['package', 'version', 'integrity'].map((key) => (
+                        <td key={key} className={key}>
+                          <input
+                            aria-label={`${key} ${i + 1}`}
+                            value={p[key]}
+                            onChange={(e) => changeRow('plugins', i, { [key]: e.target.value })}
+                          />
+                        </td>
+                      ))}
+                      <td>
+                        <RemoveButton label={`Remove plugin ${i + 1}`} onClick={() => removeRow('plugins', i)} />
+                      </td>
+                    </tr>
                   ))}
-                  <td>
-                    <RemoveButton label={`Remove plugin ${i + 1}`} onClick={() => removeRow('plugins', i)} />
-                  </td>
-                </tr>
-              ))}
-            </Table>
+                </Table>
+              )}
+              <div>
+                <button
+                  onClick={() => change({ plugins: [...t.plugins, { package: '', version: '', integrity: '' }] })}
+                >
+                  Add a plugin
+                </button>
+              </div>
+            </div>
           )}
-          <div>
-            <button onClick={() => change({ plugins: [...t.plugins, { package: '', version: '', integrity: '' }] })}>
-              Add a plugin
-            </button>
-          </div>
-        </div>
-      )}
-      {showVariables && (
-        <div className="stack tight">
-          <h4>Variables</h4>
-          <p className="small muted">Never type the value of a secret here. Its name is enough.</p>
-          {t.variables.length > 0 && (
-            <Table columns={['Name', 'Type', 'Sensitive', 'Old name', ...ENVS, '']} className="inputs">
-              {t.variables.map((v, i) => (
-                <Variable
-                  key={i}
-                  n={i + 1}
-                  variable={v}
-                  change={(changes) => changeRow('variables', i, changes)}
-                  remove={() => removeRow('variables', i)}
-                />
-              ))}
-            </Table>
+          {showVariables && (
+            <div className="stack tight">
+              <h4>Variables</h4>
+              <p className="small muted">Never type the value of a secret here. Its name is enough.</p>
+              {t.variables.length > 0 && (
+                <Table columns={['Name', 'Type', 'Sensitive', 'Old name', ...ENVS, '']} className="inputs">
+                  {t.variables.map((v, i) => (
+                    <Variable
+                      key={i}
+                      n={i + 1}
+                      variable={v}
+                      change={(changes) => changeRow('variables', i, changes)}
+                      remove={() => removeRow('variables', i)}
+                    />
+                  ))}
+                </Table>
+              )}
+              <div className="row">
+                <button
+                  onClick={() =>
+                    change({ variables: [...t.variables, { name: '', type: 'A', sensitive: false, values: {} }] })
+                  }
+                >
+                  Add a setting
+                </button>
+                <button
+                  onClick={() =>
+                    change({ variables: [...t.variables, { name: '', type: 'B', sensitive: true, values: {} }] })
+                  }
+                >
+                  Add a secret
+                </button>
+              </div>
+            </div>
           )}
-          <div className="row">
-            <button
-              onClick={() =>
-                change({ variables: [...t.variables, { name: '', type: 'A', sensitive: false, values: {} }] })
-              }
-            >
-              Add a setting
-            </button>
-            <button
-              onClick={() =>
-                change({ variables: [...t.variables, { name: '', type: 'B', sensitive: true, values: {} }] })
-              }
-            >
-              Add a secret
-            </button>
-          </div>
         </div>
       )}
     </div>
@@ -12150,8 +12781,12 @@ export function Runbook({ id }) {
             <RunbookHeader {...shared} onPrint={() => setPrinting(true)} />
             {shared.editable && rb.newerDocs.length > 0 && (
               <Note kind="warn" title="Newer procedures are available">
-                {rb.newerDocs.join(', ')} changed after this runbook was built. To use the new text, open{' '}
-                <Link to={`/runbooks/${id}/edit`}>Edit release</Link> and save.
+                {rb.newerDocs.join(', ')} changed after this runbook was built. Finished steps stay finished.{' '}
+                <button
+                  onClick={() => act('PUT', '/release', rb.release, 'The runbook now uses the newest procedures')}
+                >
+                  Use the new text
+                </button>
               </Note>
             )}
             {printing ? (
@@ -12265,8 +12900,13 @@ function Phases({ rb, part, open }) {
         const phases = rb.phases.filter((p) => p.when === when);
         if (!phases.length) return null;
         return (
-          <div key={when}>
-            <h2>{label}</h2>
+          <details key={when} open>
+            <summary>
+              {label}
+              <small className="num">
+                {phases.filter((p) => phaseStatus(p) === 'done').length}/{phases.length}
+              </small>
+            </summary>
             <ol>
               {phases.map((p) => {
                 const finished = p.steps.filter((s) => FINISHED.includes(s.status)).length;
@@ -12283,7 +12923,7 @@ function Phases({ rb, part, open }) {
                 );
               })}
             </ol>
-          </div>
+          </details>
         );
       })}
       <div>
@@ -12320,10 +12960,256 @@ const Activity = ({ rb }) => (
   </Section>
 );
 
+/web/src/services.jsx
+// The two places where people work with the long list of services:
+// choosing some of them for a release, and editing one of them in Settings.
+import { useEffect, useRef, useState } from 'react';
+import { Check, Plus, Search } from 'lucide-react';
+import { Empty, Field, Loaded, Section, api, useApp, useLoad } from './lib.jsx';
+
+const matches = (service, text) =>
+  [service.name, service.build, service.deployment, service.repo, ...(service.aliases || [])]
+    .join(' ')
+    .toLowerCase()
+    .includes(text.trim().toLowerCase());
+
+const SearchBox = ({ value, onChange }) => (
+  <div className="search">
+    <Search size={16} aria-hidden="true" />
+    <input
+      type="search"
+      aria-label="Find a service"
+      placeholder="Find a service"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  </div>
+);
+
+/**
+ * A button that opens a large window with every service. The number on a chosen tile is its place
+ * in the deployment order. onDone receives the chosen ids, in that order.
+ */
+export function ServicePicker({ services, chosen, onDone }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className={chosen.length ? '' : 'primary'} onClick={() => setOpen(true)}>
+        <Plus size={16} aria-hidden="true" />
+        {chosen.length ? 'Add or remove services' : 'Choose services'}
+      </button>
+      {open && (
+        <PickerWindow
+          services={services}
+          chosen={chosen}
+          onClose={() => setOpen(false)}
+          onDone={(ids) => {
+            setOpen(false);
+            onDone(ids);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function PickerWindow({ services, chosen, onClose, onDone }) {
+  const dialog = useRef();
+  const [ids, setIds] = useState(chosen);
+  const [find, setFind] = useState('');
+  useEffect(() => dialog.current.showModal(), []);
+
+  const isRhdh = (id) => services.find((s) => s.id === id)?.kind === 'rhdh';
+  const toggle = (service) => {
+    if (ids.includes(service.id)) return setIds(ids.filter((id) => id !== service.id));
+    // Services go before RHDH, because that is the deployment order.
+    const firstRhdh = ids.findIndex(isRhdh);
+    const at = service.kind === 'service' && firstRhdh >= 0 ? firstRhdh : ids.length;
+    return setIds(ids.toSpliced(at, 0, service.id));
+  };
+  const shown = services.filter((s) => matches(s, find));
+
+  return (
+    <dialog ref={dialog} className="picker" onClose={onClose} aria-label="Choose what is deployed">
+      <header>
+        <div>
+          <h2>What is deployed in this release?</h2>
+          <p className="muted small">The number shows the deployment order. You can change the order afterwards.</p>
+        </div>
+        <SearchBox value={find} onChange={setFind} />
+      </header>
+      <div className="tiles">
+        {shown.map((s) => {
+          const place = ids.indexOf(s.id) + 1;
+          return (
+            <button key={s.id} type="button" className="tile" aria-pressed={place > 0} onClick={() => toggle(s)}>
+              <span className="mark num">{place || <Plus size={14} aria-hidden="true" />}</span>
+              <span>
+                <b>{s.name}</b>
+                <small>
+                  {s.build || s.deployment}
+                  {s.manual && ' (deployed by hand)'}
+                </small>
+              </span>
+            </button>
+          );
+        })}
+        {!shown.length && <p className="muted">No service matches.</p>}
+      </div>
+      <footer>
+        <span>{ids.length} chosen</span>
+        <div className="row">
+          <button type="button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="primary" onClick={() => onDone(ids)}>
+            Use these
+          </button>
+        </div>
+      </footer>
+    </dialog>
+  );
+}
+
+const FIELDS = [
+  ['name', 'Name'],
+  ['build', 'Lightspeed name'],
+  ['deployment', 'Deployment'],
+  ['repo', 'Repository'],
+  ['configMap', 'ConfigMap'],
+  ['vaultPath', 'Vault path'],
+];
+const NEW_SERVICE = { id: '', name: '', kind: 'service', manual: false, aliases: [], dependsOn: [] };
+const missingFields = (s) => FIELDS.filter(([key]) => !s[key]).map(([, label]) => label);
+
+/** Settings: the list on the left, the chosen service on the right. */
+export function ServiceSettings() {
+  const state = useLoad('/catalog');
+  return <Loaded state={state}>{(items) => <ServiceEditor items={items} onSaved={state.set} />}</Loaded>;
+}
+
+function ServiceEditor({ items, onSaved }) {
+  const { run, isAdmin } = useApp();
+  const [find, setFind] = useState('');
+  const [openId, setOpenId] = useState(items[0]?.id);
+  const [draft, setDraft] = useState(null); // the changes to the open service that are not saved yet
+
+  const open = (id) => {
+    if (draft && !confirm('The changes to this service are not saved. Leave them?')) return;
+    setDraft(id ? null : NEW_SERVICE);
+    setOpenId(id);
+  };
+  const service = draft || items.find((s) => s.id === openId);
+  const change = (changes) => setDraft({ ...service, ...changes });
+  const saveList = async (list, done) => {
+    const saved = await run(() => api('PUT', '/catalog', list), done);
+    if (!saved) return;
+    onSaved(saved);
+    setDraft(null);
+    setOpenId(openId && saved.some((s) => s.id === openId) ? openId : saved.at(openId ? 0 : -1)?.id);
+  };
+  const save = (e) => {
+    e.preventDefault();
+    saveList(openId ? items.map((s) => (s.id === openId ? draft : s)) : [...items, draft], 'Service saved');
+  };
+  const remove = () => {
+    if (confirm(`Remove ${service.name} from the list?`))
+      saveList(
+        items.filter((s) => s.id !== openId),
+        `${service.name} was removed`,
+      );
+  };
+
+  return (
+    <Section
+      title={`Services (${items.length})`}
+      about="These names fill the commands in the steps."
+      actions={isAdmin && <button onClick={() => open('')}>Add a service</button>}
+      flush
+    >
+      <div className="split">
+        <div className="list">
+          <SearchBox value={find} onChange={setFind} />
+          <ul>
+            {items
+              .filter((s) => matches(s, find))
+              .map((s) => {
+                const missing = missingFields(s).length;
+                return (
+                  <li key={s.id}>
+                    <button
+                      type="button"
+                      aria-current={s.id === openId ? 'true' : undefined}
+                      onClick={() => open(s.id)}
+                    >
+                      <span>{s.name}</span>
+                      <small>{missing ? `${missing} missing` : <Check size={14} aria-label="Complete" />}</small>
+                    </button>
+                  </li>
+                );
+              })}
+          </ul>
+        </div>
+        {service ? (
+          <form className="stack" onSubmit={save}>
+            <h3>{service.name || 'New service'}</h3>
+            <fieldset className="stack" disabled={!isAdmin}>
+              <div className="fields">
+                {FIELDS.map(([key, label]) => (
+                  <Field key={key} label={label}>
+                    <input
+                      value={service[key] || ''}
+                      required={key === 'name'}
+                      onChange={(e) => change({ [key]: e.target.value })}
+                    />
+                  </Field>
+                ))}
+                <Field label="Type">
+                  <select value={service.kind} onChange={(e) => change({ kind: e.target.value })}>
+                    <option value="service">Service</option>
+                    <option value="rhdh">RHDH</option>
+                  </select>
+                </Field>
+              </div>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={service.manual}
+                  onChange={(e) => change({ manual: e.target.checked })}
+                />
+                Deployed by hand
+              </label>
+              {isAdmin && (
+                <div className="row">
+                  <button className="primary" disabled={!draft}>
+                    Save service
+                  </button>
+                  {draft && (
+                    <button type="button" onClick={() => (setDraft(null), openId || setOpenId(items[0]?.id))}>
+                      Undo changes
+                    </button>
+                  )}
+                  {openId && (
+                    <button type="button" className="plain" onClick={remove}>
+                      Remove
+                    </button>
+                  )}
+                </div>
+              )}
+            </fieldset>
+          </form>
+        ) : (
+          <Empty title="Choose a service" />
+        )}
+      </div>
+    </Section>
+  );
+}
+
 /web/src/settings.jsx
 import { useState } from 'react';
-import { Trash2 } from 'lucide-react';
 import { Field, Loaded, Note, Page, Section, State, Table, api, fmtTime, formValues, useApp, useLoad } from './lib.jsx';
+import { ServiceSettings } from './services.jsx';
 
 export function Settings() {
   const { isAdmin, mode } = useApp();
@@ -12332,33 +13218,54 @@ export function Settings() {
       {!isAdmin && <Note>You can look at the settings. Changing them needs the level Administrator.</Note>}
       <Connections />
       <Defaults />
-      <Services />
+      <ServiceSettings />
       {isAdmin && mode === 'ldap' && <People />}
     </Page>
   );
 }
 
 function Connections() {
-  const { status } = useApp();
+  const { status, isAdmin, run } = useApp();
   const { storage } = status;
-  const source = (name, ready) => (
+  const [tested, setTested] = useState({});
+  const [busy, setBusy] = useState(false);
+  const test = async () => {
+    setBusy(true);
+    const answer = await run(() => api('POST', '/connections'));
+    setBusy(false);
+    if (answer) setTested(answer);
+  };
+  const source = (name, ready, address, result) => (
     <tr key={name}>
       <th scope="row">{name}</th>
       <td>
-        <State kind={ready ? 'good' : 'warn'}>{ready ? 'Set up' : 'Not set up'}</State>
+        <State kind={!ready ? 'warn' : result ? (result.ok ? 'good' : 'bad') : 'good'}>
+          {!ready ? 'Not set up' : result ? (result.ok ? 'Works' : 'Does not work') : 'Set up'}
+        </State>
       </td>
-      <td className="muted">
+      <td className="break">
         {ready
-          ? 'The address and token come from the .env file.'
+          ? result?.text || address
           : 'Add the address and token to the .env file and restart. Until then, paste the curl answer.'}
       </td>
     </tr>
   );
   return (
-    <Section title="Connections" flush>
+    <Section
+      title="Connections"
+      about="The addresses and tokens come from the .env file. After you change it, restart the app."
+      actions={
+        isAdmin && (
+          <button disabled={busy} onClick={test}>
+            {busy ? 'Testing' : 'Test the connections'}
+          </button>
+        )
+      }
+      flush
+    >
       <Table columns={['Name', 'State', 'About']}>
-        {source('Jira', status.jira)}
-        {source('Confluence', status.confluence)}
+        {source('Jira', status.jira, status.jiraAddress, tested.jira)}
+        {source('Confluence', status.confluence, status.confluenceAddress, tested.confluence)}
         <tr>
           <th scope="row">Storage</th>
           <td>
@@ -12428,95 +13335,6 @@ function Defaults() {
         </Section>
       )}
     </Loaded>
-  );
-}
-
-function Services() {
-  const { run } = useApp();
-  const state = useLoad('/catalog');
-  const save = async (list) => {
-    const saved = await run(() => api('PUT', '/catalog', list), 'Services saved');
-    if (saved) state.set(saved);
-  };
-  return (
-    <Loaded state={state}>{(items) => <ServiceTable key={JSON.stringify(items)} items={items} onSave={save} />}</Loaded>
-  );
-}
-
-const SERVICE_COLUMNS = [
-  ['name', 'Name'],
-  ['build', 'Lightspeed name'],
-  ['deployment', 'Deployment'],
-  ['repo', 'Repository'],
-  ['configMap', 'ConfigMap'],
-  ['vaultPath', 'Vault path'],
-];
-const NEW_SERVICE = { id: '', name: '', kind: 'service', manual: false, aliases: [], dependsOn: [] };
-
-function ServiceTable({ items, onSave }) {
-  const { isAdmin } = useApp();
-  const [list, setList] = useState(items);
-  const change = (index, changes) => setList(list.map((x, i) => (i === index ? { ...x, ...changes } : x)));
-  return (
-    <Section title="Services" about="These names fill the commands in the steps." flush>
-      <fieldset disabled={!isAdmin}>
-        <Table
-          columns={[...SERVICE_COLUMNS.map(([, label]) => label), 'Type', 'Deployed by hand', '']}
-          className="inputs services"
-        >
-          {list.map((x, i) => (
-            <tr key={x.id || i}>
-              {SERVICE_COLUMNS.map(([key, label]) => (
-                <td key={key}>
-                  <input
-                    aria-label={`${label} of ${x.name || 'new service'}`}
-                    value={x[key] || ''}
-                    onChange={(e) => change(i, { [key]: e.target.value })}
-                  />
-                </td>
-              ))}
-              <td>
-                <select
-                  aria-label={`Type of ${x.name}`}
-                  value={x.kind}
-                  onChange={(e) => change(i, { kind: e.target.value })}
-                >
-                  <option value="service">Service</option>
-                  <option value="rhdh">RHDH</option>
-                </select>
-              </td>
-              <td>
-                <input
-                  type="checkbox"
-                  aria-label={`${x.name} is deployed by hand`}
-                  checked={x.manual}
-                  onChange={(e) => change(i, { manual: e.target.checked })}
-                />
-              </td>
-              <td>
-                {isAdmin && (
-                  <button
-                    className="icon"
-                    aria-label={`Remove ${x.name || 'new service'}`}
-                    onClick={() => setList(list.filter((_, j) => j !== i))}
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                )}
-              </td>
-            </tr>
-          ))}
-        </Table>
-      </fieldset>
-      {isAdmin && (
-        <div className="toolbar">
-          <button className="primary" onClick={() => onSave(list)}>
-            Save services
-          </button>
-          <button onClick={() => setList([...list, NEW_SERVICE])}>Add a service</button>
-        </div>
-      )}
-    </Section>
   );
 }
 
@@ -12687,40 +13505,50 @@ export function SignIn({ me, onSignedIn }) {
 /web/src/style.css
 /*
   One style sheet for the whole app.
-  1. Colours, fonts and sizes: change them here only.   2. Basic elements.   3. The frame.
+  1. Colors, fonts and sizes: change them here only.   2. Basic elements.   3. The frame.
   4. Parts of a page.   5. The runbook.   6. Small screens and print.
 */
 
-/* ---------- 1. Colours, fonts and sizes. light-dark(light, dark) follows the computer's setting. */
+/* ---------- 1. Colors, fonts and sizes. light-dark(light, dark) follows the button in the top bar. */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --text: 'Red Hat Text Variable', 'Segoe UI', Arial, sans-serif;
   --mono: 'Red Hat Mono Variable', Consolas, monospace;
 
-  --page: light-dark(#f0f1f3, #131518);
-  --paper: light-dark(#ffffff, #1c1f24);
-  --band: light-dark(#f6f7f8, #23272d);
-  --line: light-dark(#d2d6db, #383e47);
-  --line-strong: light-dark(#868e98, #7a838f);
-  --ink: light-dark(#16191d, #e8eaed);
-  --quiet: light-dark(#555d68, #a5adb8);
-  --masthead: #1b1f26;
-  --on-masthead: #f3f4f6;
-  --on-masthead-quiet: #b7bec9;
+  --page: light-dark(#eef2f7, #1b2433);
+  --paper: light-dark(#ffffff, #243044);
+  --band: light-dark(#f5f8fb, #2b394f);
+  --line: light-dark(#d9e0ea, #3b4b64);
+  --line-strong: light-dark(#8392a8, #8093b0);
+  --ink: light-dark(#172033, #eef3fa);
+  --quiet: light-dark(#52607a, #b4c1d5);
+  --masthead: light-dark(#12305c, #141c2a);
+  --on-masthead: #ffffff;
+  --on-masthead-quiet: #c5d3e8;
+  --masthead-warn: #ffc56b;
 
-  --action: light-dark(#0b57a8, #82b8f2);
-  --action-hover: light-dark(#084482, #a5ccf6);
-  --on-action: light-dark(#ffffff, #0d1a28);
-  --selected: light-dark(#e4eefa, #223449);
-  --good: light-dark(#28662a, #86cf88);
-  --warn: light-dark(#8a4b00, #f0b45e);
-  --bad: light-dark(#ae1b12, #ff958b);
+  --action: light-dark(#0f5cc0, #8fc1ff);
+  --action-hover: light-dark(#0a4694, #b5d6ff);
+  --on-action: light-dark(#ffffff, #0f1c30);
+  --selected: light-dark(#e3eefc, #2d4668);
+  --good: light-dark(#1d6b35, #8fdba2);
+  --good-band: light-dark(#ecf7ef, #23423a);
+  --warn: light-dark(#8a4b00, #ffc56b);
+  --warn-band: light-dark(#fff6e6, #43392b);
+  --bad: light-dark(#b3201a, #ffa39b);
+  --bad-band: light-dark(#fdeeed, #4a2f3a);
 
-  --small: 0.8125rem;
-  --normal: 0.875rem;
-  --large: 1rem;
-  --title: 1.375rem;
-  --gap: 16px;
+  --small: 0.8438rem;
+  --normal: 0.9375rem;
+  --large: 1.0625rem;
+  --title: 1.625rem;
+  --gap: 20px;
+  --round: 8px;
+  --round-small: 6px;
+  --shadow: 0 1px 2px light-dark(rgb(23 32 51 / 0.07), rgb(0 0 0 / 0.25));
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 
 /* ---------- 2. Basic elements */
@@ -12806,7 +13634,7 @@ select,
 textarea {
   font: inherit;
   color: inherit;
-  border-radius: 3px;
+  border-radius: var(--round-small);
 }
 button,
 .btn {
@@ -12814,8 +13642,8 @@ button,
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 5px 14px;
+  min-height: 38px;
+  padding: 7px 16px;
   border: 1px solid var(--action);
   background: var(--paper);
   color: var(--action);
@@ -12852,15 +13680,15 @@ button:disabled {
   background: none;
   color: var(--quiet);
   padding: 5px;
-  min-width: 34px;
+  min-width: 38px;
 }
 
 input:not([type='checkbox']):not([type='file']),
 select,
 textarea {
   width: 100%;
-  min-height: 34px;
-  padding: 5px 9px;
+  min-height: 38px;
+  padding: 7px 11px;
   border: 1px solid var(--line-strong);
   background: var(--paper);
 }
@@ -12910,7 +13738,7 @@ table {
 }
 th,
 td {
-  padding: 8px 12px;
+  padding: 11px 16px;
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
@@ -12987,8 +13815,8 @@ tbody tr:last-child > * {
   display: flex;
   align-items: stretch;
   gap: 28px;
-  min-height: 48px;
-  padding: 0 24px;
+  min-height: 60px;
+  padding: 0 32px;
   background: var(--masthead);
   color: var(--on-masthead);
 }
@@ -13033,7 +13861,7 @@ tbody tr:last-child > * {
   font-size: var(--small);
 }
 .masthead .state.warn {
-  color: #f0b45e;
+  color: var(--masthead-warn);
 }
 .masthead .name {
   width: 170px;
@@ -13042,6 +13870,13 @@ tbody tr:last-child > * {
   color: var(--on-masthead);
 }
 .masthead .name::placeholder {
+  color: var(--on-masthead-quiet);
+}
+.masthead .icon {
+  color: var(--on-masthead);
+}
+.masthead .icon:hover:not(:disabled) {
+  background: none;
   color: var(--on-masthead-quiet);
 }
 .person {
@@ -13060,9 +13895,9 @@ tbody tr:last-child > * {
   color: var(--on-masthead);
 }
 .page {
-  max-width: 1680px;
+  max-width: 1880px;
   margin: 0 auto;
-  padding: 20px 24px 64px;
+  padding: 28px 32px 72px;
 }
 .page-head {
   display: flex;
@@ -13070,7 +13905,7 @@ tbody tr:last-child > * {
   align-items: flex-end;
   flex-wrap: wrap;
   gap: 12px 24px;
-  margin-bottom: 16px;
+  margin-bottom: 20px;
 }
 .page-head p {
   max-width: 80ch;
@@ -13081,13 +13916,15 @@ tbody tr:last-child > * {
   display: grid;
   place-items: center;
   padding: 24px;
-  border-top: 6px solid var(--masthead);
+  background: linear-gradient(var(--masthead) 38%, var(--page) 38%);
 }
 .signin main {
   width: min(400px, 100%);
   padding: 32px;
   background: var(--paper);
   border: 1px solid var(--line);
+  border-radius: var(--round);
+  box-shadow: var(--shadow);
 }
 .signin main > p {
   margin-bottom: 20px;
@@ -13111,23 +13948,26 @@ tbody tr:last-child > * {
 .section {
   background: var(--paper);
   border: 1px solid var(--line);
+  border-radius: var(--round);
+  box-shadow: var(--shadow);
+  overflow: hidden;
 }
 .section > header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 16px;
-  padding: 10px 16px;
+  padding: 14px 20px;
   border-bottom: 1px solid var(--line);
 }
 .section > .body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-  padding: 16px;
+  gap: 16px;
+  padding: 20px;
 }
 .fold > summary {
-  padding: 10px 16px;
+  padding: 14px 20px;
 }
 .fold[open] > summary {
   border-bottom: 1px solid var(--line);
@@ -13138,7 +13978,7 @@ tbody tr:last-child > * {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--line);
 }
 .scroll + .toolbar,
@@ -13161,6 +14001,12 @@ fieldset + .toolbar {
   border-color: var(--line-strong);
   color: var(--ink);
   margin-left: -1px;
+}
+.tabs button:first-child {
+  border-radius: var(--round-small) 0 0 var(--round-small);
+}
+.tabs button:last-child {
+  border-radius: 0 var(--round-small) var(--round-small) 0;
 }
 .tabs button[aria-pressed='true'] {
   background: var(--selected);
@@ -13220,20 +14066,19 @@ svg.state {
 }
 
 .note {
-  padding: 10px 14px;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-top: 2px solid var(--action);
+  padding: 12px 16px;
+  background: var(--selected);
+  border-radius: var(--round);
   overflow-wrap: anywhere;
 }
 .note.good {
-  border-top-color: var(--good);
+  background: var(--good-band);
 }
 .note.warn {
-  border-top-color: var(--warn);
+  background: var(--warn-band);
 }
 .note.bad {
-  border-top-color: var(--bad);
+  background: var(--bad-band);
 }
 .note.good > strong {
   color: var(--good);
@@ -13272,6 +14117,9 @@ svg.state {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
   gap: 14px 16px;
 }
+.fields.fill {
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+}
 .fields.two {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
 }
@@ -13296,7 +14144,7 @@ svg.state {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 34px;
+  min-height: 38px;
   cursor: pointer;
 }
 .facts {
@@ -13320,7 +14168,8 @@ svg.state {
   gap: 16px;
   padding: 16px 20px;
   background: var(--paper);
-  border: 1px dashed var(--line-strong);
+  border: 2px dashed var(--line-strong);
+  border-radius: var(--round);
 }
 .drop.over {
   border-color: var(--action);
@@ -13334,18 +14183,284 @@ svg.state {
 }
 
 .target {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  padding: 12px 14px 14px;
   border: 1px solid var(--line);
-  border-left: 3px solid var(--line-strong);
+  border-radius: var(--round);
 }
 .target > header {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px 8px 4px;
+}
+.target > .inside {
+  padding: 16px;
+  border-top: 1px solid var(--line);
+}
+.opener {
+  flex: 1 1 260px;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 4px 8px;
+  border-color: transparent;
+  background: none;
+  color: var(--ink);
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+}
+.opener small {
+  display: block;
+  font-size: var(--small);
+}
+.place {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--selected);
+  color: var(--action);
+  font-weight: 600;
+  font-size: var(--small);
+}
+.build-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.build-field input:not([type='checkbox']):not([type='file']) {
+  width: 150px;
+}
+
+.recent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.chip {
+  min-height: 32px;
+  max-width: 100%;
+  padding: 4px 12px;
+  border-color: var(--line);
+  background: var(--band);
+  font-size: var(--small);
+  white-space: normal;
+  text-align: left;
+}
+.link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.search {
+  position: relative;
+  flex: 1;
+}
+.search > svg {
+  position: absolute;
+  left: 11px;
+  top: 11px;
+  color: var(--quiet);
+}
+.search input:not([type='checkbox']):not([type='file']) {
+  padding-left: 34px;
+}
+
+/* The window where services are chosen */
+.picker {
+  width: min(1000px, 94vw);
+  max-height: 88vh;
+  padding: 0;
+}
+.picker[open] {
+  display: flex;
+  flex-direction: column;
+}
+.picker > header,
+.picker > footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px 24px;
+  padding: 16px 20px;
+}
+.picker > header .search {
+  max-width: 280px;
+}
+.picker > footer {
+  border-top: 1px solid var(--line);
+}
+.tiles {
+  flex: 1;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  align-content: start;
+  gap: 10px;
+  padding: 16px 20px;
+  background: var(--page);
+  border-top: 1px solid var(--line);
+}
+.tile {
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 10px 14px;
+  border-color: var(--line);
+  color: var(--ink);
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+}
+.tile small {
+  display: block;
+  color: var(--quiet);
+  font-size: var(--small);
+}
+.tile .mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  color: var(--quiet);
+  font-weight: 600;
+  font-size: var(--small);
+}
+.tile[aria-pressed='true'] {
+  border-color: var(--action);
+  background: var(--selected);
+}
+.tile[aria-pressed='true'] .mark {
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--on-action);
+}
+
+/* A list on the left, the chosen entry on the right */
+.split {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+}
+.split > .list {
+  border-right: 1px solid var(--line);
+}
+.split .search {
+  margin: 12px;
+}
+.split ul {
+  max-height: 400px;
+  overflow-y: auto;
+  list-style: none;
+  padding: 0;
+}
+.split li button {
+  width: 100%;
+  justify-content: space-between;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+}
+.split li button:focus-visible {
+  outline-offset: -2px;
+}
+.split li small {
+  color: var(--quiet);
+  font-size: var(--small);
+  white-space: nowrap;
+}
+.split li button[aria-current] {
+  background: var(--selected);
+  font-weight: 600;
+}
+.split > form {
+  padding: 20px;
+  align-content: start;
+}
+
+.problems {
+  list-style: none;
+  padding: 0;
+}
+.problems > li {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 16px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.problems > li > div {
+  display: grid;
+  gap: 8px;
+}
+.problems p {
+  max-width: 90ch;
+}
+
+/* The Usage page */
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--round);
+  box-shadow: var(--shadow);
+}
+.figures > div {
+  padding: 16px 20px;
+}
+.figures > div + div {
+  border-left: 1px solid var(--line);
+}
+.figures dt {
+  color: var(--quiet);
+  font-size: var(--small);
+}
+.figures dd {
+  font-size: var(--title);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.day h3 {
+  display: flex;
   justify-content: space-between;
   gap: 12px;
+  padding: 9px 16px;
+  background: var(--band);
 }
+.day h3 span {
+  font-weight: 400;
+  font-size: var(--small);
+}
+.day ul {
+  list-style: none;
+  padding: 0;
+}
+.day li {
+  display: grid;
+  grid-template-columns: 76px 180px 150px minmax(0, 1fr);
+  gap: 12px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.more {
+  padding: 12px 16px;
+}
+
 .row.wide-gap {
   gap: 12px 16px;
   align-items: flex-end;
@@ -13377,18 +14492,17 @@ svg.state {
 .inputs .integrity {
   min-width: 380px;
 }
-.services td {
-  min-width: 170px;
-}
 
 /* ---------- 5. The runbook */
 .runbook-head {
-  margin: -20px -24px 16px;
-  padding: 14px 24px;
+  margin: 0 0 var(--gap);
+  padding: 18px 20px;
+  border-radius: var(--round);
+  box-shadow: var(--shadow);
   background: var(--paper);
-  border-bottom: 1px solid var(--line);
+  border: 1px solid var(--line);
   display: grid;
-  gap: 12px;
+  gap: 14px;
 }
 .runbook-head .title {
   display: flex;
@@ -13404,7 +14518,7 @@ svg.state {
 }
 .runbook {
   display: grid;
-  grid-template-columns: 288px minmax(0, 1fr);
+  grid-template-columns: 310px minmax(0, 1fr);
   gap: var(--gap);
   align-items: start;
 }
@@ -13416,12 +14530,22 @@ svg.state {
   overflow-y: auto;
   background: var(--paper);
   border: 1px solid var(--line);
-  padding: 6px 0;
+  border-radius: var(--round);
+  box-shadow: var(--shadow);
+  padding: 8px 0;
 }
-.phases h2 {
+.phases h2,
+.phases summary {
   padding: 12px 14px 4px;
+  font-weight: 600;
   font-size: var(--small);
   color: var(--quiet);
+}
+.phases summary small {
+  float: right;
+}
+.phases details[open] > summary {
+  margin-bottom: 0;
 }
 .phases ol {
   list-style: none;
@@ -13509,7 +14633,8 @@ svg.state {
 dialog {
   width: min(460px, 92vw);
   padding: 24px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line);
+  border-radius: var(--round);
   background: var(--paper);
   color: inherit;
 }
@@ -13529,6 +14654,9 @@ dialog::backdrop {
   padding: 0;
   background: var(--paper);
   border: 1px solid var(--line);
+  border-radius: var(--round);
+  box-shadow: var(--shadow);
+  overflow: hidden;
 }
 .step {
   border-left: 3px solid transparent;
@@ -13723,7 +14851,6 @@ td.decide select {
     padding: 16px 16px 48px;
   }
   .runbook-head {
-    margin: -16px -16px 16px;
     padding: 14px 16px;
   }
   .runbook {
@@ -13735,6 +14862,28 @@ td.decide select {
   }
   .drop {
     flex-wrap: wrap;
+  }
+}
+@media (max-width: 800px) {
+  .split,
+  .problems > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .problems > li {
+    gap: 8px;
+  }
+  .split > .list {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .split ul {
+    max-height: 220px;
+  }
+  .day li {
+    grid-template-columns: 76px minmax(0, 1fr);
+  }
+  .day li > :last-child {
+    grid-column: 1 / -1;
   }
 }
 @media (max-width: 600px) {
@@ -13760,7 +14909,7 @@ td.decide select {
   }
 }
 @media print {
-  :root {
+  :root[data-theme] {
     color-scheme: light;
   }
   body {
@@ -13787,6 +14936,169 @@ td.decide select {
   .phase {
     break-before: page;
   }
+}
+
+/web/src/usage.jsx
+// Who uses the app, when, and what they did. Only administrators see this page.
+import { useState } from 'react';
+import { Empty, Link, Loaded, Page, Section, State, Table, fmtDate, fmtTime, useLoad } from './lib.jsx';
+
+const PERIODS = [
+  [7, 'Last 7 days'],
+  [30, 'Last 30 days'],
+  [90, 'Last 90 days'],
+  [365, 'Last year'],
+  [3660, 'Everything'],
+];
+const personOf = (e) => e.username || e.name;
+const clock = (text) => new Date(text).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+export function Usage() {
+  const [days, setDays] = useState(30);
+  const state = useLoad(`/usage?days=${days}`, 30000);
+  return (
+    <Page
+      title="Usage"
+      about="Who uses the app, when, and what they changed."
+      actions={
+        <>
+          <select aria-label="Period" value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            {PERIODS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <a className="btn" href={`/api/usage.csv?days=${days}`}>
+            Download for Excel
+          </a>
+        </>
+      }
+    >
+      <Loaded state={state}>{(usage) => <Details usage={usage} />}</Loaded>
+    </Page>
+  );
+}
+
+function Details({ usage }) {
+  const [person, setPerson] = useState('');
+  const figures = [
+    ['Using it now', usage.now],
+    ['Today', usage.today],
+    ['Last 7 days', usage.week],
+    ['People in total', usage.total],
+  ];
+  return (
+    <>
+      <dl className="figures">
+        {figures.map(([label, count]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd className="num">{count}</dd>
+          </div>
+        ))}
+      </dl>
+      <Section title="People" about="Choose a name to see only what that person did." flush>
+        <Table columns={['Name', 'SOE ID', 'Level', 'Last seen', 'Days used', 'Sign-ins', 'Pages opened', 'Changes']}>
+          {usage.people.map((p) => (
+            <tr key={personOf(p)}>
+              <td>
+                <button className="link" onClick={() => setPerson(personOf(p))}>
+                  {p.name}
+                </button>
+              </td>
+              <td className="mono">{p.username}</td>
+              <td>{p.level}</td>
+              <td className="nowrap">{fmtTime(p.lastSeen)}</td>
+              <td className="num">{p.days}</td>
+              <td className="num">{p.signIns}</td>
+              <td className="num">{p.views}</td>
+              <td className="num">{p.changes}</td>
+            </tr>
+          ))}
+        </Table>
+      </Section>
+      <ActivityList usage={usage} person={person} setPerson={setPerson} />
+    </>
+  );
+}
+
+function ActivityList({ usage, person, setPerson }) {
+  const [area, setArea] = useState('');
+  const [find, setFind] = useState('');
+  const text = find.toLowerCase();
+  const events = usage.events.filter(
+    (e) =>
+      (!person || personOf(e) === person) &&
+      (!area || e.area === area) &&
+      `${e.name} ${e.username} ${e.text}`.toLowerCase().includes(text),
+  );
+  const days = [...new Set(events.map((e) => e.day))];
+  return (
+    <Section title="What was done" flush>
+      <div className="toolbar">
+        <div className="row">
+          <select aria-label="Person" value={person} onChange={(e) => setPerson(e.target.value)}>
+            <option value="">Everybody</option>
+            {usage.people.map((p) => (
+              <option key={personOf(p)} value={personOf(p)}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <select aria-label="Kind" value={area} onChange={(e) => setArea(e.target.value)}>
+            <option value="">All kinds</option>
+            {Object.entries(usage.areas).map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <input
+          type="search"
+          aria-label="Find in the record"
+          placeholder="Find in the record"
+          value={find}
+          onChange={(e) => setFind(e.target.value)}
+        />
+      </div>
+      {!events.length && <Empty title="Nothing found" />}
+      {days.map((day) => {
+        const ofDay = events.filter((e) => e.day === day);
+        const people = new Set(ofDay.filter((e) => e.area !== 'refused').map(personOf)).size;
+        return (
+          <section key={day} className="day">
+            <h3>
+              {fmtDate(day)}
+              <span className="muted">
+                {people} {people === 1 ? 'person' : 'people'}, {ofDay.length} {ofDay.length === 1 ? 'entry' : 'entries'}
+              </span>
+            </h3>
+            <ul>
+              {ofDay.map((e, i) => (
+                <li key={e.at + i}>
+                  <span className="num muted">{clock(e.at)}</span>
+                  <b>{e.name || e.username}</b>
+                  {e.area === 'refused' ? (
+                    <State kind="bad">{e.areaLabel}</State>
+                  ) : (
+                    <span className="muted">{e.areaLabel}</span>
+                  )}
+                  <span>{e.link ? <Link to={e.link}>{e.text}</Link> : e.text}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+      {usage.eventCount > usage.events.length && (
+        <p className="muted small more">
+          The newest {usage.events.length} of {usage.eventCount} entries are shown. The Excel file has all of them.
+        </p>
+      )}
+    </Section>
+  );
 }
 
 /web/vite.config.js

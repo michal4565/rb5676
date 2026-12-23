@@ -12,6 +12,7 @@ import { PNG, issues, pageStorage, numberedDoc, stepDoc } from './fixtures.js';
 
 let dir, store, server, fake, base, config;
 const seenAuth = [];
+let jiraSignIn = true;
 const listen = (h) =>
   new Promise((r) => {
     const s = http.createServer(h).listen(0, '127.0.0.1', () => r(s));
@@ -41,6 +42,7 @@ before(async () => {
       res.writeHead(c, { 'content-type': 'application/json' });
       res.end(JSON.stringify(j));
     };
+    if (req.url.endsWith('/rest/api/3/myself')) return jiraSignIn ? send(200, { displayName: 'Pat' }) : send(401, {});
     const key = req.url.match(/\/rest\/api\/3\/issue\/([\w-]+)/)?.[1];
     if (key) return issues[key] ? send(200, issues[key]) : send(404, {});
     if (/\/wiki\/rest\/api\/content\/77\?/.test(req.url))
@@ -108,6 +110,32 @@ test('one source failing does not stop the other; pasted answers work', async ()
   });
   assert.match(r.body.errors[0].message, /not found/);
   assert.ok(r.body.sections.length >= 2 && r.body.draft.jiraKey === 'DEMO-500');
+});
+
+test('a missing ticket and a wrong sign-in are told apart', async () => {
+  const read = async () => JSON.stringify((await call('POST', '/api/import', { jiraKey: 'DEMO-404' })).body);
+  assert.match(await read(), /DEMO-404/);
+  assert.doesNotMatch(await read(), /JIRA_EMAIL/);
+  jiraSignIn = false; // Jira Cloud answers 404 for a ticket when the sign-in is wrong
+  assert.match(await read(), /JIRA_EMAIL/);
+  const { jira } = (await call('POST', '/api/connections')).body;
+  assert.equal(jira.ok, false);
+  jiraSignIn = true;
+  assert.equal((await call('POST', '/api/connections')).body.jira.ok, true);
+});
+
+test('what a person entered is remembered', async () => {
+  const lee = { 'X-User': 'Lee' };
+  const sent = { jiraKey: 'DEMO-500', confluenceUrl: '77', query: 'December 29', endText: 'the end' };
+  await call('POST', '/api/import', sent, lee);
+  await call('POST', '/api/import', sent, lee);
+  const { entries } = (await call('GET', '/api/recent', null, lee)).body;
+  assert.equal(entries.length, 1, 'the same entry is kept once');
+  for (const [key, value] of Object.entries(sent)) assert.equal(entries[0][key], value);
+  const other = (await call('GET', '/api/recent', null, { 'X-User': 'Kim' })).body;
+  assert.deepEqual([other.entries, other.teamPage], [[], '77'], 'somebody new gets only the page number');
+  await call('DELETE', '/api/recent', null, lee);
+  assert.deepEqual((await call('GET', '/api/recent', null, lee)).body.entries, []);
 });
 
 test('creates one runbook with the right parts in the right order', async () => {
@@ -242,6 +270,24 @@ test('an uploaded document replaces the starter and progress is kept', async () 
     ).status,
     409,
   );
+});
+
+test('a problem disappears when the fixed document is uploaded', async () => {
+  const list = async () => (await call('GET', '/api/documents')).body;
+  const before = (await list()).problems.find((p) => p.level === 'stop' && /one object/.test(p.text));
+  assert.ok(before.fix);
+  const form = new FormData();
+  form.append('replaces', before.docs[0].id);
+  form.append(
+    'files',
+    new Blob([await numberedDoc(undefined, '{"WS_MANAGER_TOKEN": "******"}')]),
+    'Config-Update.docx',
+  );
+  assert.equal((await call('POST', '/api/documents', form)).body[0].ok, true);
+  assert.ok(!(await list()).problems.some((p) => p.text === before.text));
+  const again = await call('POST', '/api/documents/check');
+  assert.equal(again.status, 200);
+  assert.ok(again.body.checkedAt);
 });
 
 test('closing needs reasons, then feeds the next runbook', async () => {

@@ -39,6 +39,7 @@ A saved runbook holds a copy of its steps, so a later change to a document does 
 | `server/runbook/` | Making, checking, showing and exporting a runbook |
 | `server/store/` | Saving: memory, local files, Postgres |
 | `server/catalog.js` | The first list of services, and the default settings |
+| `server/activity.js` | The record of who used the app and what they did, for the Usage page |
 | `server/redact.js` | Removes passwords and tokens from text |
 | `web/src/` | The screens (React), one file for each screen. Shared parts are in `lib.jsx` |
 | `starter-documents/` | Built-in examples, used until a real document is uploaded |
@@ -52,7 +53,8 @@ A saved runbook holds a copy of its steps, so a later change to a document does 
 4. A change is allowed by the server, not by hiding a button. Levels are checked in `server/auth/routes.js`.
 5. When something is not certain, show a warning and let a person decide. Never guess a build, a version or a sha512 value.
 6. Settings of the app start with `RUNBOOK_`.
-7. Only free, open source libraries.
+7. A new action that changes something also calls `activity.record(...)`, without secret values.
+8. Only free, open source libraries.
 
 ## Style
 

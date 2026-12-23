@@ -4,7 +4,7 @@ import { ENVS, changeNumber, dateOrEmpty, fail, now, oneOf, str } from '../helpe
 import { redact } from '../redact.js';
 import { who } from '../auth/routes.js';
 
-export function addHistoryRoutes(api, { store, catalog, view }) {
+export function addHistoryRoutes(api, { store, catalog, view, activity }) {
   api.get('/history', (req, res) => res.json(view.history()));
 
   api.post('/history', async (req, res) => {
@@ -24,6 +24,8 @@ export function addHistoryRoutes(api, { store, catalog, view }) {
       by,
       at: `${day}T00:00:00.000Z`,
     };
-    res.status(201).json(await store.put('history', entry.id, entry));
+    await store.put('history', entry.id, entry);
+    activity.record(req.user, 'history', `Added ${entry.targetId} build ${entry.build} in ${entry.env}`, '/history');
+    res.status(201).json(entry);
   });
 }

@@ -15,15 +15,19 @@ import { docId } from '../documents/import.js';
 import { ROLES } from '../documents/roles.js';
 import { redact } from '../redact.js';
 import { who } from '../auth/routes.js';
+import { jiraAccount } from '../sources/jira.js';
+import { confluenceAccount } from '../sources/confluence.js';
 
 const clean = (value, max) => redact(str(value, max)).text;
 
-export function addSettingsRoutes(api, { store, config, settings, catalog }) {
+export function addSettingsRoutes(api, { store, config, settings, catalog, activity }) {
   api.get('/status', (req, res) =>
     res.json({
       storage: store.status(),
       jira: !!(config.jira.base && config.jira.token),
       confluence: !!(config.confluence.base && config.confluence.token),
+      jiraAddress: config.jira.base,
+      confluenceAddress: config.confluence.base,
       roles: ROLES,
       labels: {
         step: STEP_STATUS,
@@ -35,6 +39,20 @@ export function addSettingsRoutes(api, { store, config, settings, catalog }) {
       envs: ENVS,
     }),
   );
+
+  /** Settings, "Test the connections": signs in to both and says as whom. */
+  api.post('/connections', async (req, res) => {
+    const test = (account) =>
+      account.then(
+        (name) => ({ ok: true, text: `Connected as ${name}` }),
+        (e) => ({ ok: false, text: e.status ? e.message : 'The test failed. See the server window.' }),
+      );
+    const [jira, confluence] = await Promise.all([
+      test(jiraAccount(config.jira)),
+      test(confluenceAccount(config.confluence)),
+    ]);
+    res.json({ jira, confluence });
+  });
 
   api.get('/settings', (req, res) => res.json(settings()));
   api.put('/settings', async (req, res) => {
@@ -48,7 +66,9 @@ export function addSettingsRoutes(api, { store, config, settings, catalog }) {
     if (b.deployOrder) s.deployOrder = oneOf(b.deployOrder, ['services-first', 'rhdh-first'], 'order');
     if (Array.isArray(b.signoffs))
       s.signoffs = [...new Set(b.signoffs.map((x) => str(x, 60)).filter(Boolean))].slice(0, 12);
-    res.json(await store.put('app', 'settings', s));
+    await store.put('app', 'settings', s);
+    activity.record(req.user, 'settings', 'Changed the settings', '/settings');
+    res.json(s);
   });
 
   api.get('/catalog', (req, res) => res.json(catalog()));
@@ -73,6 +93,7 @@ export function addSettingsRoutes(api, { store, config, settings, catalog }) {
     });
     if (new Set(items.map((i) => i.id)).size !== items.length) fail(400, 'Two services have the same name.');
     await store.put('app', 'catalog', { items });
+    activity.record(req.user, 'settings', `Changed the list of services (${items.length})`, '/settings');
     res.json(items);
   });
 }

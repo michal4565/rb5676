@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { loadConfig } from '../server/config.js';
 import { checkDocs } from '../server/documents/checks.js';
 import { guessRole } from '../server/documents/roles.js';
 import { parseSteps } from '../server/documents/steps.js';
@@ -150,12 +151,24 @@ test('Confluence: rendered pages and plain text ranges', () => {
   assert.equal(normDates('Release 12/04/2026'), normDates('release Dec 4'));
 });
 
+test('addresses in .env may be longer than needed', () => {
+  const { jira, confluence } = loadConfig({
+    JIRA_BASE: 'https://site.example/rest/api/3/issue/',
+    CONF_BASE: 'https://c.example/confluence/pages/viewpage.action',
+  });
+  assert.deepEqual([jira.base, confluence.base], ['https://site.example', 'https://c.example/confluence']);
+});
+
 test('Confluence links', () => {
   assert.deepEqual(pageRef('https://c.example/confluence/pages/viewpage.action?pageId=319&spaceKey=C1#x'), {
     id: '319',
   });
   assert.deepEqual(pageRef('https://c.example/display/AB/My+Page'), { space: 'AB', title: 'My Page' });
-  assert.throws(() => pageRef('hello'));
+  assert.deepEqual(pageRef('https://c.example/confluence/spaces/AB/pages/319/My+Page'), { id: '319' });
+  assert.deepEqual(pageRef(' 1234567890 '), { id: '1234567890' });
+  assert.deepEqual(pageRef('PAGE_ID="1234567890"'), { id: '1234567890' });
+  assert.deepEqual(pageRef('https://c.example/confluence/x/PwE'), { id: '319' }, 'a short link holds the number');
+  assert.throws(() => pageRef('hello'), /Page Information/);
 });
 
 test('service names match the way they are written', () => {

@@ -2,16 +2,46 @@ import { getJson, SourceError } from './http.js';
 import { dom, esc, textOf } from '../html.js';
 import { findKeys } from './jira.js';
 
-/** Accepts a page link or a page number. Only the number or title is used, never the host. */
+/** Accepts a page number, or any kind of page link. Only the number or title is used, never the host. */
 export function pageRef(input) {
   const s = String(input || '').trim();
-  if (/^\d+$/.test(s)) return { id: s };
   const id =
-    s.match(/[?&]pageId=(\d+)/)?.[1] || s.match(/\/pages\/(\d+)/)?.[1] || s.match(/\/pages\/[^/]+\/(\d+)/)?.[1];
+    s.match(/^\d+$/)?.[0] ||
+    s.match(/pageId=(\d+)/i)?.[1] ||
+    s.match(/\/pages\/(?:[^/]+\/)?(\d+)/)?.[1] ||
+    shortLinkId(s);
   if (id) return { id };
   const m = s.match(/\/display\/([^/?#]+)\/([^/?#]+)/);
   if (m) return { space: decodeURIComponent(m[1]), title: decodeURIComponent(m[2].replace(/\+/g, ' ')) };
-  throw new SourceError('This is not a Confluence page link or page number.', 400);
+  const numbers = s.match(/\d{6,}/g) || []; // for example PAGE_ID="123456789"
+  if (numbers.length === 1) return { id: numbers[0] };
+  throw new SourceError(
+    'There is no page number in this. On the Confluence page open the menu "...", choose Page Information, and copy the number after pageId= in the address.',
+    400,
+  );
+}
+
+/** Confluence's short links, /x/AbCd, hold the page number as base64, with the lowest byte first. */
+function shortLinkId(link) {
+  const code = link.match(/\/x\/([\w-]{3,11})\/?$/)?.[1];
+  if (!code) return '';
+  const bytes = Buffer.from(code.replace(/-/g, '/').replace(/_/g, '+'), 'base64');
+  return String(bytes.reduceRight((number, byte) => number * 256 + byte, 0));
+}
+
+/** Who the token belongs to. */
+export async function confluenceAccount(conf) {
+  try {
+    const me = await getJson('Confluence', conf, '/rest/api/user/current');
+    if (me.type === 'anonymous') throw new SourceError('Confluence did not accept the token. Check CONF_PAT.', 401);
+    return me.displayName || me.username || 'an account without a name';
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    throw new SourceError(
+      `There is no Confluence at ${conf.base}. Check CONF_BASE in the .env file. The address often ends in /confluence.`,
+      404,
+    );
+  }
 }
 
 const cache = new Map();
@@ -22,7 +52,12 @@ export async function fetchPage(conf, input) {
   if (hit && Date.now() - hit.at < 60000) return hit.page;
   const expand = 'expand=body.storage,body.view,version,space';
   let raw;
-  if (ref.id) raw = await getJson('Confluence', conf, `/rest/api/content/${ref.id}?${expand}`);
+  if (ref.id)
+    raw = await getJson('Confluence', conf, `/rest/api/content/${ref.id}?${expand}`).catch(async (e) => {
+      if (e.status !== 404) throw e;
+      const account = await confluenceAccount(conf);
+      throw new SourceError(`Confluence has no page ${ref.id} that ${account} may see. Check the number.`, 404);
+    });
   else {
     const r = await getJson(
       'Confluence',

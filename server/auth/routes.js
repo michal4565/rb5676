@@ -11,7 +11,9 @@ const PAUSE_MINUTES = 10;
 /** A Reader may look at everything and write an update. All other changes need an Editor. */
 const READER_MAY_POST = [/^\/auth\//, /^\/runbooks\/[\w-]+\/updates$/];
 /** These change how the app itself works. */
-const ADMIN_ONLY = [/^\/settings$/, /^\/catalog$/, /^\/people(\/|$)/];
+const ADMIN_ONLY = [/^\/settings$/, /^\/catalog$/, /^\/people(\/|$)/, /^\/usage/, /^\/connections$/];
+/** Most people may look at the settings, but not at who uses the app. */
+const ADMIN_ONLY_TO_READ = [/^\/people/, /^\/usage/];
 
 const readCookie = (req) => new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]+)`).exec(req.get('cookie') || '')?.[1] || '';
 const isHttps = (req) => req.secure || req.get('x-forwarded-proto')?.split(',')[0].trim() === 'https';
@@ -28,7 +30,7 @@ const WHY_FAILED = {
   429: 'paused after too many wrong passwords',
 };
 
-export async function addAuth(api, { store, config }) {
+export async function addAuth(api, { store, config, activity }) {
   const { auth } = config;
   const people = await new People(store, auth).open();
 
@@ -133,8 +135,14 @@ export async function addAuth(api, { store, config }) {
         );
       setCookie(req, res, await people.signIn(person, role));
       console.log(`SIGN-IN  ${person.username}, ${person.name}, ${ROLES[role]}, ${req.ip}`);
+      activity.record({ ...person, role }, 'sign-in', 'Signed in');
       res.json({ ok: true });
     } catch (e) {
+      activity.record(
+        { username: typedId(username) },
+        'refused',
+        `Could not sign in: ${WHY_FAILED[e.status] || 'directory problem'}`,
+      );
       console.warn(
         `SIGN-IN FAILED  ${typedId(username)}, ${WHY_FAILED[e.status] || 'the directory could not be used (see the line above)'}, ${req.ip}`,
       );
@@ -146,6 +154,7 @@ export async function addAuth(api, { store, config }) {
     if (auth.mode === 'ldap' && req.user) {
       await people.signOut(readCookie(req));
       console.log(`SIGN-OUT  ${req.user.username}, ${req.user.name}`);
+      activity.record(req.user, 'sign-in', 'Signed out');
     }
     res.clearCookie(COOKIE).json({ ok: true });
   });
@@ -155,7 +164,7 @@ export async function addAuth(api, { store, config }) {
     if (!req.user) return res.status(401).json({ error: 'Please sign in to continue.', signIn: true });
     const { role } = req.user;
     const changes = !['GET', 'HEAD'].includes(req.method);
-    const adminOnly = (changes || req.path.startsWith('/people')) && ADMIN_ONLY.some((re) => re.test(req.path));
+    const adminOnly = (changes ? ADMIN_ONLY : ADMIN_ONLY_TO_READ).some((re) => re.test(req.path));
     const needs =
       adminOnly && role !== 'admin'
         ? 'Administrator'
@@ -178,8 +187,15 @@ export async function addAuth(api, { store, config }) {
     console.log(
       `ACCESS LEVEL  ${req.params.username}: ${role ? ROLES[role] : 'from the directory groups'}, by ${req.user.username}`,
     );
+    activity.record(
+      req.user,
+      'settings',
+      `Set the level of ${req.params.username} to ${role ? ROLES[role] : 'the directory groups'}`,
+      '/settings',
+    );
     res.json(people.list());
   });
+  return people;
 }
 
 /** Whose name goes in the activity record. */

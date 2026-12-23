@@ -4,7 +4,15 @@ import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const absolute = (folder) => path.resolve(ROOT, folder);
-const url = (value) => (value || '').trim().replace(/\/+$/, '');
+/**
+ * Keeps only the address of the server. A longer one, copied from a curl command or from the
+ * browser, is accepted too: https://site/rest/api/3/issue/ becomes https://site
+ */
+const url = (value) =>
+  (value || '')
+    .trim()
+    .replace(/\/(rest|browse|display|spaces|pages|x)(\/.*)?$/i, '')
+    .replace(/\/+$/, '');
 const list = (value) =>
   String(value || '')
     .split(',')
@@ -40,7 +48,7 @@ function readAuth(env) {
     bindTemplate: get('LDAP_BIND_TEMPLATE'),
     searchFilter: get('LDAP_SEARCH_FILTER') || '(sAMAccountName={username})',
     tlsVerify: !/^(0|false|no|off)$/i.test(get('LDAP_TLS_VERIFY')),
-    caFile: get('LDAP_CA_FILE'),
+    caFile: get('LDAP_CA_FILE') || get('CA_FILE'),
     timeoutMs: Number(get('LDAP_TIMEOUT_MS')) || 10000,
     mockUsers: env.NODE_ENV === 'production' ? [] : readMockUsers(get('LDAP_MOCK_USERS')),
   };
@@ -74,6 +82,7 @@ export function loadConfig(env = process.env) {
     docsDir: absolute(env.RUNBOOK_DOCS_DIR || 'documents'),
     starterDir: absolute('starter-documents'),
     databaseUrl: env.DATABASE_URL || '',
+    caFile: env.RUNBOOK_CA_FILE || '', // the company certificate, for Jira, Confluence and the directory
     auth: readAuth(env),
     jira: {
       base: url(env.JIRA_BASE),
