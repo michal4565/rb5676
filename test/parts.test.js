@@ -8,6 +8,7 @@ import { toHtml } from '../server/documents/to-html.js';
 import { textOf } from '../server/html.js';
 import { redact } from '../server/redact.js';
 import { pageFromText, pageRef, readPage, normDates, sliceByText } from '../server/sources/confluence.js';
+import { emailFromName } from '../server/sources/jira-email.js';
 import { normaliseIssue } from '../server/sources/jira.js';
 import { buildDraft, extractPlugins, readFlags } from '../server/runbook/analyse.js';
 import { DEFAULT_CATALOG as catalog, DEFAULT_SETTINGS as settings, matchName } from '../server/catalog.js';
@@ -157,6 +158,21 @@ test('addresses in .env may be longer than needed', () => {
     CONF_BASE: 'https://c.example/confluence/pages/viewpage.action',
   });
   assert.deepEqual([jira.base, confluence.base], ['https://site.example', 'https://c.example/confluence']);
+});
+
+test('the Jira e-mail is made from the name', () => {
+  const make = (name, email, domain) => emailFromName({ name, email }, domain);
+  assert.equal(make('Sam Rivera', 'jd12345@corp.test', 'example.com'), 'sam.rivera@example.com');
+  assert.equal(make('Rivera, Sam (Contractor)', '', 'example.com'), 'sam.rivera@example.com');
+  assert.equal(make('Zoë Q. Rivera', 'jd12345@corp.test'), 'zoe.rivera@corp.test');
+  assert.equal(make('Sam Rivera', 'sam1.rivera@example.com', ''), 'sam1.rivera@example.com');
+  assert.equal(make('Sam', '', 'example.com'), '');
+  assert.equal(make('Sam Rivera', '', ''), '');
+});
+
+test('a Jira Cloud address needs an e-mail', () => {
+  assert.equal(loadConfig({ JIRA_BASE: 'https://site.atlassian.net' }).jira.auth, 'basic');
+  assert.equal(loadConfig({ JIRA_BASE: 'https://jira.example' }).jira.auth, 'bearer');
 });
 
 test('Confluence links', () => {

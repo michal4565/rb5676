@@ -31,6 +31,8 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 
 1. **Releases, New release**. Enter the Jira ticket number, the Confluence page number and a text to look for, such as `December 29`. The app remembers them for next time.
 
+   **Jira e-mail** is filled in as first.last@`RUNBOOK_EMAIL_DOMAIN` for the person who signed in. Change it if Jira does not accept it: it must belong to the person who made the token. The one that works is kept for everybody.
+
    The page number is in Confluence under the menu "...", Page Information: the number after `pageId=`.
 2. Check what was found. Add variable names, build numbers and anything missing.
 3. **Build the runbook**, then fix what "Fix before PROD" lists.

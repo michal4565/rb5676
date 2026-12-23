@@ -16,6 +16,7 @@ import { ROLES } from '../documents/roles.js';
 import { redact } from '../redact.js';
 import { who } from '../auth/routes.js';
 import { jiraAccount } from '../sources/jira.js';
+import { signInToJira, suggestedEmail } from '../sources/jira-email.js';
 import { confluenceAccount } from '../sources/confluence.js';
 
 const clean = (value, max) => redact(str(value, max)).text;
@@ -27,6 +28,7 @@ export function addSettingsRoutes(api, { store, config, settings, catalog, activ
       jira: !!(config.jira.base && config.jira.token),
       confluence: !!(config.confluence.base && config.confluence.token),
       jiraAddress: config.jira.base,
+      jiraNeedsEmail: config.jira.auth === 'basic',
       confluenceAddress: config.confluence.base,
       roles: ROLES,
       labels: {
@@ -42,15 +44,14 @@ export function addSettingsRoutes(api, { store, config, settings, catalog, activ
 
   /** Settings, "Test the connections": signs in to both and says as whom. */
   api.post('/connections', async (req, res) => {
+    const jiraName = async () =>
+      jiraAccount(await signInToJira(store, config.jira, suggestedEmail(store, config, req.user)));
     const test = (account) =>
       account.then(
         (name) => ({ ok: true, text: `Connected as ${name}` }),
         (e) => ({ ok: false, text: e.status ? e.message : 'The test failed. See the server window.' }),
       );
-    const [jira, confluence] = await Promise.all([
-      test(jiraAccount(config.jira)),
-      test(confluenceAccount(config.confluence)),
-    ]);
+    const [jira, confluence] = await Promise.all([test(jiraName()), test(confluenceAccount(config.confluence))]);
     res.json({ jira, confluence });
   });
 

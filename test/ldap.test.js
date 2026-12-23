@@ -133,7 +133,10 @@ test('an editor signs in, and the activity record has the verified name', async 
   assert.equal((await sam('GET', '/people')).status, 403);
   assert.equal((await sam('POST', '/auth/logout')).status, 200);
   assert.equal((await sam('GET', '/runbooks')).status, 401);
-  const files = await fs.readdir(dir, { recursive: true, withFileTypes: true });
+  // A .tmp file exists only while a record is being written.
+  const files = (await fs.readdir(dir, { recursive: true, withFileTypes: true })).filter(
+    (f) => !f.name.endsWith('.tmp'),
+  );
   for (const f of files.filter((x) => x.isFile()))
     assert.ok(
       !(await fs.readFile(path.join(f.parentPath, f.name), 'latin1')).includes(PEOPLE.jd12345.password),

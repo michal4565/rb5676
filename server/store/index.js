@@ -34,6 +34,7 @@ const newer = (a, b) => !b || a.rev > b.rev || (a.rev === b.rev && a.updatedAt >
 
 export class Store {
   constructor({ dataDir, databaseUrl, retryMs = 15000 }) {
+    this.unfinished = [];
     this.dir = path.join(dataDir, 'records');
     this.assetDir = path.join(dataDir, 'assets');
     this.databaseUrl = databaseUrl;
@@ -71,8 +72,14 @@ export class Store {
     return this;
   }
 
+  /** Work that must be finished before the app stops. */
+  beforeClose(finish) {
+    this.unfinished.push(finish);
+  }
+
   async close() {
     clearInterval(this.timer);
+    for (const finish of this.unfinished) await finish();
     await this.syncing;
     await this.pool?.end();
   }

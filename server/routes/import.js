@@ -1,6 +1,7 @@
 // Reads one release from Jira and Confluence and returns a proposal. Nothing is saved here.
 import { fail, str } from '../helpers.js';
 import { fetchMany, fetchRelease, normaliseIssue } from '../sources/jira.js';
+import { signInToJira } from '../sources/jira-email.js';
 import { fetchPage, pageFromText, readPage } from '../sources/confluence.js';
 import { buildDraft } from '../runbook/analyse.js';
 import { redactDeep } from '../redact.js';
@@ -65,19 +66,21 @@ export function addImportRoutes(api, { store, config, settings, catalog }) {
     }
 
     let jira = null;
+    let account = {}; // set when Jira accepted the e-mail
+    const signIn = async () => (account = await signInToJira(store, config.jira, str(b.jiraEmail, 200)));
     const rootKey = str(b.jiraKey).toUpperCase();
     const keysOnPage = [...new Set(conf?.release?.items.flatMap((i) => i.jira) || [])];
     if (b.jiraText?.trim()) jira = await attempt('Jira', async () => parsePastedJira(b.jiraText, rootKey));
-    else if (rootKey) jira = await attempt('Jira', () => fetchRelease(config.jira, rootKey, keysOnPage));
+    else if (rootKey) jira = await attempt('Jira', async () => fetchRelease(await signIn(), rootKey, keysOnPage));
     else if (keysOnPage.length && config.jira.token)
-      jira = { root: null, ...(await fetchMany(config.jira, keysOnPage)) };
+      jira = await attempt('Jira', async () => ({ root: null, ...(await fetchMany(await signIn(), keysOnPage)) }));
     warnings.push(...(jira?.warnings || []));
 
     // Remembered even when something failed, so a small mistake can be corrected without typing it all again.
     await remember(store, req.user, b, jira?.root?.summary || conf?.section?.title);
 
     const sections = conf?.sections || [];
-    if (!conf?.release && !jira) return res.json({ draft: null, sections, errors, warnings });
+    if (!conf?.release && !jira) return res.json({ draft: null, sections, errors, warnings, jiraEmail: account.email });
 
     const safe = redactDeep({ jira, conf });
     if (safe.count)
@@ -92,6 +95,7 @@ export function addImportRoutes(api, { store, config, settings, catalog }) {
       sectionId: conf?.section?.id,
       sectionText: safe.value.conf?.section?.text || '',
       errors,
+      jiraEmail: account.email,
       warnings: [...warnings, ...found],
     });
   });

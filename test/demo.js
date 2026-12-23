@@ -12,6 +12,13 @@ import { issues, rfp, pageStorage, numberedDoc } from './fixtures.js';
 
 const fake = http
   .createServer((req, res) => {
+    // The made-up Jira accepts only demo.admin@example.com.
+    if (req.url.endsWith('/myself')) {
+      const [email] = Buffer.from(req.headers.authorization.slice(6), 'base64').toString().split(':');
+      return res
+        .writeHead(email === 'demo.admin@example.com' ? 200 : 401)
+        .end(JSON.stringify({ displayName: 'Demo Admin' }));
+    }
     const key = req.url.match(/issue\/([\w-]+)/)?.[1];
     const j =
       key === rfp.key
@@ -32,6 +39,7 @@ const fake = http
       RUNBOOK_DOCS_DIR: path.join(dir, 'docs'),
       JIRA_BASE: f,
       JIRA_EMAIL: 'demo@example.com',
+      RUNBOOK_EMAIL_DOMAIN: 'example.com',
       JIRA_PAT: 'x',
       CONF_BASE: f,
       CONF_PAT: 'x',

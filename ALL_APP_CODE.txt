@@ -45,9 +45,11 @@ RUNBOOK_SSO_DEFAULT_ROLE=reader
 # RUNBOOK_CA_FILE=C:/certs/company-ca.pem
 
 # --- Jira. Only the address of the site, without /rest/... after it.
-# The e-mail is the one that owns the token. Leave the token empty to paste the curl answer instead.
+# The Jira e-mail is filled in as first.last@RUNBOOK_EMAIL_DOMAIN and can be changed on the New release page.
+# JIRA_EMAIL is optional: it is tried when that one is not accepted. Leave the token empty to paste the curl answer instead.
 JIRA_BASE=https://your-site.atlassian.net
 JIRA_EMAIL=
+RUNBOOK_EMAIL_DOMAIN=example.com
 JIRA_PAT=
 
 # --- Confluence. The address ends in /confluence if yours does.
@@ -228,6 +230,8 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 ## Each release
 
 1. **Releases, New release**. Enter the Jira ticket number, the Confluence page number and a text to look for, such as `December 29`. The app remembers them for next time.
+
+   **Jira e-mail** is filled in as first.last@`RUNBOOK_EMAIL_DOMAIN` for the person who signed in. Change it if Jira does not accept it: it must belong to the person who made the token. The one that works is kept for everybody.
 
    The page number is in Confluence under the menu "...", Page Information: the number after `pageId=`.
 2. Check what was found. Add variable names, build numbers and anything missing.
@@ -3562,6 +3566,7 @@ export class Activity {
     this.store = store;
     this.saving = Promise.resolve(); // one event after the other, so none is lost
     this.lastView = new Map();
+    store.beforeClose(() => this.saving);
   }
 
   /** Saves one event. The person does not wait for it, and a failure here never stops their work. */
@@ -4557,13 +4562,14 @@ export function loadConfig(env = process.env) {
     starterDir: absolute('starter-documents'),
     databaseUrl: env.DATABASE_URL || '',
     caFile: env.RUNBOOK_CA_FILE || '', // the company certificate, for Jira, Confluence and the directory
+    emailDomain: env.RUNBOOK_EMAIL_DOMAIN || '', // for the Jira e-mail first.last@domain
     auth: readAuth(env),
     jira: {
       base: url(env.JIRA_BASE),
       email: env.JIRA_EMAIL || '',
       token: env.JIRA_PAT || '',
       // Jira Cloud uses basic (e-mail + token). Jira Data Center uses bearer.
-      auth: env.JIRA_AUTH || (env.JIRA_EMAIL ? 'basic' : 'bearer'),
+      auth: env.JIRA_AUTH || (env.JIRA_EMAIL || /\.atlassian\.net/i.test(env.JIRA_BASE) ? 'basic' : 'bearer'),
       apiVersion: env.JIRA_API_VERSION || '3',
     },
     confluence: {
@@ -5446,6 +5452,7 @@ export function addHistoryRoutes(api, { store, catalog, view, activity }) {
 // Reads one release from Jira and Confluence and returns a proposal. Nothing is saved here.
 import { fail, str } from '../helpers.js';
 import { fetchMany, fetchRelease, normaliseIssue } from '../sources/jira.js';
+import { signInToJira } from '../sources/jira-email.js';
 import { fetchPage, pageFromText, readPage } from '../sources/confluence.js';
 import { buildDraft } from '../runbook/analyse.js';
 import { redactDeep } from '../redact.js';
@@ -5510,19 +5517,21 @@ export function addImportRoutes(api, { store, config, settings, catalog }) {
     }
 
     let jira = null;
+    let account = {}; // set when Jira accepted the e-mail
+    const signIn = async () => (account = await signInToJira(store, config.jira, str(b.jiraEmail, 200)));
     const rootKey = str(b.jiraKey).toUpperCase();
     const keysOnPage = [...new Set(conf?.release?.items.flatMap((i) => i.jira) || [])];
     if (b.jiraText?.trim()) jira = await attempt('Jira', async () => parsePastedJira(b.jiraText, rootKey));
-    else if (rootKey) jira = await attempt('Jira', () => fetchRelease(config.jira, rootKey, keysOnPage));
+    else if (rootKey) jira = await attempt('Jira', async () => fetchRelease(await signIn(), rootKey, keysOnPage));
     else if (keysOnPage.length && config.jira.token)
-      jira = { root: null, ...(await fetchMany(config.jira, keysOnPage)) };
+      jira = await attempt('Jira', async () => ({ root: null, ...(await fetchMany(await signIn(), keysOnPage)) }));
     warnings.push(...(jira?.warnings || []));
 
     // Remembered even when something failed, so a small mistake can be corrected without typing it all again.
     await remember(store, req.user, b, jira?.root?.summary || conf?.section?.title);
 
     const sections = conf?.sections || [];
-    if (!conf?.release && !jira) return res.json({ draft: null, sections, errors, warnings });
+    if (!conf?.release && !jira) return res.json({ draft: null, sections, errors, warnings, jiraEmail: account.email });
 
     const safe = redactDeep({ jira, conf });
     if (safe.count)
@@ -5537,6 +5546,7 @@ export function addImportRoutes(api, { store, config, settings, catalog }) {
       sectionId: conf?.section?.id,
       sectionText: safe.value.conf?.section?.text || '',
       errors,
+      jiraEmail: account.email,
       warnings: [...warnings, ...found],
     });
   });
@@ -5545,6 +5555,7 @@ export function addImportRoutes(api, { store, config, settings, catalog }) {
 /server/routes/recent.js
 // Remembers what each person entered on the New release page, so nobody has to type it twice.
 import { docId } from '../documents/import.js';
+import { suggestedEmail } from '../sources/jira-email.js';
 import { redact } from '../redact.js';
 import { now, str } from '../helpers.js';
 
@@ -5552,7 +5563,7 @@ const FIELDS = ['jiraKey', 'confluenceUrl', 'query', 'endText'];
 const KEEP = 8;
 const recordId = (user) => `person-${docId(user.username || user.name || 'anyone')}`;
 
-export function addRecentRoutes(api, { store }) {
+export function addRecentRoutes(api, { store, config }) {
   /** Newest first. Somebody who is new here gets the page number that the team used last. */
   api.get('/recent', (req, res) => {
     const mine = store.get('recent', recordId(req.user))?.entries || [];
@@ -5561,7 +5572,11 @@ export function addRecentRoutes(api, { store }) {
       .flatMap((r) => r.entries)
       .filter((e) => e.confluenceUrl)
       .sort((a, b) => (a.at < b.at ? 1 : -1))[0];
-    res.json({ entries: mine, teamPage: newest?.confluenceUrl || '' });
+    res.json({
+      entries: mine,
+      teamPage: newest?.confluenceUrl || '',
+      jiraEmail: suggestedEmail(store, config, req.user),
+    });
   });
 
   api.delete('/recent', async (req, res) => {
@@ -5570,12 +5585,12 @@ export function addRecentRoutes(api, { store }) {
   });
 }
 
-/** The same ticket and page are kept once, with the newest texts. */
+/** The same ticket and text are kept once, with the newest page number. */
 export async function remember(store, user, sent, title) {
   const entry = Object.fromEntries(FIELDS.map((key) => [key, redact(str(sent[key], 400)).text]));
   if (!entry.jiraKey && !entry.confluenceUrl) return;
   const old = store.get('recent', recordId(user))?.entries || [];
-  const isSame = (e) => ['jiraKey', 'confluenceUrl', 'query'].every((key) => e[key] === entry[key]);
+  const isSame = (e) => ['jiraKey', 'query'].every((key) => e[key] === entry[key]);
   const entries = [{ ...entry, title: str(title, 200), at: now() }, ...old.filter((e) => !isSame(e))].slice(0, KEEP);
   await store.put('recent', recordId(user), { entries });
 }
@@ -5908,6 +5923,7 @@ import { ROLES } from '../documents/roles.js';
 import { redact } from '../redact.js';
 import { who } from '../auth/routes.js';
 import { jiraAccount } from '../sources/jira.js';
+import { signInToJira, suggestedEmail } from '../sources/jira-email.js';
 import { confluenceAccount } from '../sources/confluence.js';
 
 const clean = (value, max) => redact(str(value, max)).text;
@@ -5919,6 +5935,7 @@ export function addSettingsRoutes(api, { store, config, settings, catalog, activ
       jira: !!(config.jira.base && config.jira.token),
       confluence: !!(config.confluence.base && config.confluence.token),
       jiraAddress: config.jira.base,
+      jiraNeedsEmail: config.jira.auth === 'basic',
       confluenceAddress: config.confluence.base,
       roles: ROLES,
       labels: {
@@ -5934,15 +5951,14 @@ export function addSettingsRoutes(api, { store, config, settings, catalog, activ
 
   /** Settings, "Test the connections": signs in to both and says as whom. */
   api.post('/connections', async (req, res) => {
+    const jiraName = async () =>
+      jiraAccount(await signInToJira(store, config.jira, suggestedEmail(store, config, req.user)));
     const test = (account) =>
       account.then(
         (name) => ({ ok: true, text: `Connected as ${name}` }),
         (e) => ({ ok: false, text: e.status ? e.message : 'The test failed. See the server window.' }),
       );
-    const [jira, confluence] = await Promise.all([
-      test(jiraAccount(config.jira)),
-      test(confluenceAccount(config.confluence)),
-    ]);
+    const [jira, confluence] = await Promise.all([test(jiraName()), test(confluenceAccount(config.confluence))]);
     res.json({ jira, confluence });
   });
 
@@ -7959,6 +7975,61 @@ export async function getJson(source, conf, pathAndQuery) {
   }
 }
 
+/server/sources/jira-email.js
+// The e-mail that is sent to Jira together with the token. Jira Cloud accepts a token only with the
+// e-mail of the person who made it, which is usually first.last@company, not the user ID.
+import { SourceError } from './http.js';
+import { jiraAccount } from './jira.js';
+
+const EMAIL = /^[^\s@:]+@[^\s@:]+\.[^\s@:]+$/;
+const simple = (word = '') =>
+  word
+    .normalize('NFD')
+    .replace(/[^A-Za-z-]/g, '')
+    .toLowerCase();
+
+/** first.last@domain for this person. '' when there is no last name or no domain. */
+export function emailFromName({ name = '', email = '' } = {}, domain = '') {
+  const plain = name.replace(/[([].*$/, '').trim(); // without a remark such as "(Contractor)"
+  const [last, first] = plain.split(',').map((x) => x.trim());
+  const words = (first ? `${first} ${last}` : plain).split(/\s+/).map(simple).filter(Boolean);
+  if (words.length < 2) return '';
+  const [firstName, lastName] = [words[0], words.at(-1)];
+  // The directory may already have the right address, such as sam1.rivera@company.
+  const mailbox = email.split('@')[0].toLowerCase();
+  const host = (domain || email.split('@')[1] || '').replace(/^@/, '').toLowerCase();
+  const fits = mailbox.startsWith(firstName) && mailbox.endsWith(lastName) && mailbox.includes('.');
+  return host ? `${fits ? mailbox : `${firstName}.${lastName}`}@${host}` : '';
+}
+
+/** The e-mail shown on the New release page: the one that worked last, else first.last of this person. */
+export const suggestedEmail = (store, config, user) =>
+  store.get('app', 'jira-email')?.email || emailFromName(user, config.emailDomain) || config.jira.email;
+
+/**
+ * Finds the e-mail that Jira accepts: first the given one, then JIRA_EMAIL from the .env file.
+ * The one that works is kept for everybody, because all people use the same token.
+ * Returns the connection to use from here on.
+ */
+export async function signInToJira(store, conf, given) {
+  if (conf.auth !== 'basic' || !conf.base || !conf.token) return conf;
+  if (given && !EMAIL.test(given)) throw new SourceError(`"${given}" is not an e-mail address.`, 400);
+  let refused;
+  for (const email of new Set([given, conf.email].filter(Boolean))) {
+    const tried = { ...conf, email };
+    try {
+      await jiraAccount(tried);
+    } catch (e) {
+      if (e.status !== 401) throw e;
+      refused ??= e;
+      continue;
+    }
+    if (store.get('app', 'jira-email')?.email !== email) await store.put('app', 'jira-email', { email });
+    return tried;
+  }
+  throw refused || new SourceError('Enter the Jira e-mail of the person who made the token.', 400);
+}
+
 /server/sources/jira.js
 import { getJson, SourceError } from './http.js';
 import { unesc } from '../html.js';
@@ -8087,7 +8158,7 @@ export async function jiraAccount(conf) {
     throw new SourceError(
       e.status === 404
         ? `There is no Jira at ${conf.base}. Check JIRA_BASE in the .env file. It should look like https://your-site.atlassian.net`
-        : `Jira did not accept the sign-in. JIRA_EMAIL must be the e-mail of your Atlassian account, the same one that works after "-u" in curl, and JIRA_PAT must be a token of that account.`,
+        : `Jira did not accept ${conf.email || 'the sign-in'}. The Jira e-mail must belong to the person who made the token, the same one that works after "-u" in curl. If it is right, the token (JIRA_PAT in the .env file) is wrong, cancelled or expired: create a new one and restart the app.`,
       e.status,
     );
   }
@@ -8181,6 +8252,7 @@ const newer = (a, b) => !b || a.rev > b.rev || (a.rev === b.rev && a.updatedAt >
 
 export class Store {
   constructor({ dataDir, databaseUrl, retryMs = 15000 }) {
+    this.unfinished = [];
     this.dir = path.join(dataDir, 'records');
     this.assetDir = path.join(dataDir, 'assets');
     this.databaseUrl = databaseUrl;
@@ -8218,8 +8290,14 @@ export class Store {
     return this;
   }
 
+  /** Work that must be finished before the app stops. */
+  beforeClose(finish) {
+    this.unfinished.push(finish);
+  }
+
   async close() {
     clearInterval(this.timer);
+    for (const finish of this.unfinished) await finish();
     await this.syncing;
     await this.pool?.end();
   }
@@ -8984,6 +9062,7 @@ import { PNG, issues, pageStorage, numberedDoc, stepDoc } from './fixtures.js';
 let dir, store, server, fake, base, config;
 const seenAuth = [];
 let jiraSignIn = true;
+let goodEmail = ''; // when set, Jira accepts only this one
 const listen = (h) =>
   new Promise((r) => {
     const s = http.createServer(h).listen(0, '127.0.0.1', () => r(s));
@@ -9013,7 +9092,10 @@ before(async () => {
       res.writeHead(c, { 'content-type': 'application/json' });
       res.end(JSON.stringify(j));
     };
-    if (req.url.endsWith('/rest/api/3/myself')) return jiraSignIn ? send(200, { displayName: 'Pat' }) : send(401, {});
+    if (req.url.endsWith('/rest/api/3/myself')) {
+      const [email] = Buffer.from(req.headers.authorization.slice(6), 'base64').toString().split(':');
+      return jiraSignIn && (!goodEmail || email === goodEmail) ? send(200, { displayName: 'Pat' }) : send(401, {});
+    }
     const key = req.url.match(/\/rest\/api\/3\/issue\/([\w-]+)/)?.[1];
     if (key) return issues[key] ? send(200, issues[key]) : send(404, {});
     if (/\/wiki\/rest\/api\/content\/77\?/.test(req.url))
@@ -9086,13 +9168,31 @@ test('one source failing does not stop the other; pasted answers work', async ()
 test('a missing ticket and a wrong sign-in are told apart', async () => {
   const read = async () => JSON.stringify((await call('POST', '/api/import', { jiraKey: 'DEMO-404' })).body);
   assert.match(await read(), /DEMO-404/);
-  assert.doesNotMatch(await read(), /JIRA_EMAIL/);
+  assert.doesNotMatch(await read(), /did not accept/);
   jiraSignIn = false; // Jira Cloud answers 404 for a ticket when the sign-in is wrong
-  assert.match(await read(), /JIRA_EMAIL/);
+  assert.match(await read(), /did not accept a@example\.com/);
   const { jira } = (await call('POST', '/api/connections')).body;
   assert.equal(jira.ok, false);
   jiraSignIn = true;
   assert.equal((await call('POST', '/api/connections')).body.jira.ok, true);
+});
+
+test('the Jira e-mail can be entered, and the one that works is kept', async () => {
+  const read = async (jiraEmail) =>
+    (await call('POST', '/api/import', { jiraKey: 'DEMO-500', jiraEmail }, { 'X-User': 'Ira' })).body;
+  const suggested = async () => (await call('GET', '/api/recent')).body.jiraEmail;
+  goodEmail = 'sam.rivera@example.com';
+  const wrong = await read('jd12345@example.com');
+  assert.match(wrong.errors[0].message, /did not accept jd12345@example\.com/);
+  assert.equal(wrong.jiraEmail, undefined);
+  assert.notEqual(await suggested(), 'jd12345@example.com', 'a wrong one is not kept');
+  const right = await read(goodEmail);
+  assert.deepEqual([right.errors, right.jiraEmail], [[], goodEmail]);
+  assert.equal(await suggested(), goodEmail);
+  assert.match((await read('a:b@example.com')).errors[0].message, /not an e-mail/);
+  goodEmail = 'a@example.com';
+  assert.equal((await read('sam.rivera@example.com')).jiraEmail, goodEmail, 'JIRA_EMAIL is tried as well');
+  goodEmail = '';
 });
 
 test('what a person entered is remembered', async () => {
@@ -9324,6 +9424,13 @@ import { issues, rfp, pageStorage, numberedDoc } from './fixtures.js';
 
 const fake = http
   .createServer((req, res) => {
+    // The made-up Jira accepts only demo.admin@example.com.
+    if (req.url.endsWith('/myself')) {
+      const [email] = Buffer.from(req.headers.authorization.slice(6), 'base64').toString().split(':');
+      return res
+        .writeHead(email === 'demo.admin@example.com' ? 200 : 401)
+        .end(JSON.stringify({ displayName: 'Demo Admin' }));
+    }
     const key = req.url.match(/issue\/([\w-]+)/)?.[1];
     const j =
       key === rfp.key
@@ -9344,6 +9451,7 @@ const fake = http
       RUNBOOK_DOCS_DIR: path.join(dir, 'docs'),
       JIRA_BASE: f,
       JIRA_EMAIL: 'demo@example.com',
+      RUNBOOK_EMAIL_DOMAIN: 'example.com',
       JIRA_PAT: 'x',
       CONF_BASE: f,
       CONF_PAT: 'x',
@@ -9694,7 +9802,10 @@ test('an editor signs in, and the activity record has the verified name', async 
   assert.equal((await sam('GET', '/people')).status, 403);
   assert.equal((await sam('POST', '/auth/logout')).status, 200);
   assert.equal((await sam('GET', '/runbooks')).status, 401);
-  const files = await fs.readdir(dir, { recursive: true, withFileTypes: true });
+  // A .tmp file exists only while a record is being written.
+  const files = (await fs.readdir(dir, { recursive: true, withFileTypes: true })).filter(
+    (f) => !f.name.endsWith('.tmp'),
+  );
   for (const f of files.filter((x) => x.isFile()))
     assert.ok(
       !(await fs.readFile(path.join(f.parentPath, f.name), 'latin1')).includes(PEOPLE.jd12345.password),
@@ -9836,6 +9947,7 @@ import { toHtml } from '../server/documents/to-html.js';
 import { textOf } from '../server/html.js';
 import { redact } from '../server/redact.js';
 import { pageFromText, pageRef, readPage, normDates, sliceByText } from '../server/sources/confluence.js';
+import { emailFromName } from '../server/sources/jira-email.js';
 import { normaliseIssue } from '../server/sources/jira.js';
 import { buildDraft, extractPlugins, readFlags } from '../server/runbook/analyse.js';
 import { DEFAULT_CATALOG as catalog, DEFAULT_SETTINGS as settings, matchName } from '../server/catalog.js';
@@ -9985,6 +10097,21 @@ test('addresses in .env may be longer than needed', () => {
     CONF_BASE: 'https://c.example/confluence/pages/viewpage.action',
   });
   assert.deepEqual([jira.base, confluence.base], ['https://site.example', 'https://c.example/confluence']);
+});
+
+test('the Jira e-mail is made from the name', () => {
+  const make = (name, email, domain) => emailFromName({ name, email }, domain);
+  assert.equal(make('Sam Rivera', 'jd12345@corp.test', 'example.com'), 'sam.rivera@example.com');
+  assert.equal(make('Rivera, Sam (Contractor)', '', 'example.com'), 'sam.rivera@example.com');
+  assert.equal(make('Zoë Q. Rivera', 'jd12345@corp.test'), 'zoe.rivera@corp.test');
+  assert.equal(make('Sam Rivera', 'sam1.rivera@example.com', ''), 'sam1.rivera@example.com');
+  assert.equal(make('Sam', '', 'example.com'), '');
+  assert.equal(make('Sam Rivera', '', ''), '');
+});
+
+test('a Jira Cloud address needs an e-mail', () => {
+  assert.equal(loadConfig({ JIRA_BASE: 'https://site.atlassian.net' }).jira.auth, 'basic');
+  assert.equal(loadConfig({ JIRA_BASE: 'https://jira.example' }).jira.auth, 'bearer');
 });
 
 test('Confluence links', () => {
@@ -11245,7 +11372,15 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Trash2 } from 'lucide-re
 import { Field, Link, Loaded, Note, Page, Section, Table, api, go, useApp, useLoad } from './lib.jsx';
 import { ServicePicker } from './services.jsx';
 
-const NO_SOURCE = { jiraKey: '', confluenceUrl: '', query: '', endText: '', jiraText: '', confluenceText: '' };
+const NO_SOURCE = {
+  jiraKey: '',
+  jiraEmail: '',
+  confluenceUrl: '',
+  query: '',
+  endText: '',
+  jiraText: '',
+  confluenceText: '',
+};
 const EMPTY_RELEASE = {
   title: '',
   type: 'planned',
@@ -11295,7 +11430,7 @@ const fromEntry = ({ jiraKey = '', confluenceUrl = '', query = '', endText = '' 
 export function NewRelease() {
   const { status, run, canEdit } = useApp();
   const [kept] = useState(readDraft);
-  const [source, setSource] = useState(kept.source || NO_SOURCE);
+  const [source, setSource] = useState({ ...NO_SOURCE, ...kept.source });
   const [found, setFound] = useState(kept.found || null);
   const [release, setRelease] = useState(kept.release || null);
   const [busy, setBusy] = useState(false);
@@ -11305,7 +11440,11 @@ export function NewRelease() {
   useEffect(() => {
     if (!recent.data) return;
     const last = recent.data.entries[0] || { confluenceUrl: recent.data.teamPage };
-    setSource((now) => (Object.values(now).some(Boolean) ? now : fromEntry(last)));
+    setSource((now) => {
+      const { jiraEmail, ...rest } = now;
+      const start = Object.values(rest).some(Boolean) ? now : fromEntry(last);
+      return { ...start, jiraEmail: jiraEmail || recent.data.jiraEmail };
+    });
   }, [recent.data]);
   useEffect(() => {
     try {
@@ -11314,6 +11453,9 @@ export function NewRelease() {
       /* too large to keep */
     }
   }, [source, found, release]);
+
+  // The e-mail stays when another ticket is chosen.
+  const use = (entry) => setSource((now) => ({ ...fromEntry(entry), jiraEmail: now.jiraEmail }));
 
   const input = (key, rest) => (
     <input value={source[key]} onChange={(e) => setSource({ ...source, [key]: e.target.value })} {...rest} />
@@ -11328,17 +11470,18 @@ export function NewRelease() {
     if (answer) {
       setFound(answer);
       setRelease(answer.draft);
+      if (answer.jiraEmail) setSource((now) => ({ ...now, jiraEmail: answer.jiraEmail }));
       recent.reload();
     }
   };
   const startAgain = () => {
     setFound(null);
     setRelease(null);
-    setSource(fromEntry(entries[0] || { confluenceUrl: teamPage }));
+    use(entries[0] || { confluenceUrl: teamPage });
   };
   const forget = async () => {
     if (await run(() => api('DELETE', '/recent'), 'Your earlier entries were removed')) {
-      setSource(NO_SOURCE);
+      use({});
       recent.reload();
     }
   };
@@ -11367,7 +11510,7 @@ export function NewRelease() {
           <div className="recent">
             <span className="small muted">Used before:</span>
             {entries.slice(0, 5).map((e) => (
-              <button key={e.at} type="button" className="chip" title={e.title} onClick={() => setSource(fromEntry(e))}>
+              <button key={e.at} type="button" className="chip" title={e.title} onClick={() => use(e)}>
                 {[e.jiraKey, e.query].filter(Boolean).join(', ') || `Page ${e.confluenceUrl}`}
               </button>
             ))}
@@ -11387,6 +11530,11 @@ export function NewRelease() {
             <Field label="Jira ticket number (RFP)" hint={status.jiraAddress && `From ${status.jiraAddress}`}>
               {input('jiraKey', { placeholder: 'ABC-12345' })}
             </Field>
+            {status.jiraNeedsEmail && (
+              <Field label="Jira e-mail" hint="Of the person who made the Jira token. Kept when it works.">
+                {input('jiraEmail', { type: 'email', placeholder: 'first.last@company.com' })}
+              </Field>
+            )}
             <Field
               label="Confluence page number"
               hint={status.confluenceAddress && `From ${status.confluenceAddress}. A page link works too.`}

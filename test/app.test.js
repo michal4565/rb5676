@@ -13,6 +13,7 @@ import { PNG, issues, pageStorage, numberedDoc, stepDoc } from './fixtures.js';
 let dir, store, server, fake, base, config;
 const seenAuth = [];
 let jiraSignIn = true;
+let goodEmail = ''; // when set, Jira accepts only this one
 const listen = (h) =>
   new Promise((r) => {
     const s = http.createServer(h).listen(0, '127.0.0.1', () => r(s));
@@ -42,7 +43,10 @@ before(async () => {
       res.writeHead(c, { 'content-type': 'application/json' });
       res.end(JSON.stringify(j));
     };
-    if (req.url.endsWith('/rest/api/3/myself')) return jiraSignIn ? send(200, { displayName: 'Pat' }) : send(401, {});
+    if (req.url.endsWith('/rest/api/3/myself')) {
+      const [email] = Buffer.from(req.headers.authorization.slice(6), 'base64').toString().split(':');
+      return jiraSignIn && (!goodEmail || email === goodEmail) ? send(200, { displayName: 'Pat' }) : send(401, {});
+    }
     const key = req.url.match(/\/rest\/api\/3\/issue\/([\w-]+)/)?.[1];
     if (key) return issues[key] ? send(200, issues[key]) : send(404, {});
     if (/\/wiki\/rest\/api\/content\/77\?/.test(req.url))
@@ -115,13 +119,31 @@ test('one source failing does not stop the other; pasted answers work', async ()
 test('a missing ticket and a wrong sign-in are told apart', async () => {
   const read = async () => JSON.stringify((await call('POST', '/api/import', { jiraKey: 'DEMO-404' })).body);
   assert.match(await read(), /DEMO-404/);
-  assert.doesNotMatch(await read(), /JIRA_EMAIL/);
+  assert.doesNotMatch(await read(), /did not accept/);
   jiraSignIn = false; // Jira Cloud answers 404 for a ticket when the sign-in is wrong
-  assert.match(await read(), /JIRA_EMAIL/);
+  assert.match(await read(), /did not accept a@example\.com/);
   const { jira } = (await call('POST', '/api/connections')).body;
   assert.equal(jira.ok, false);
   jiraSignIn = true;
   assert.equal((await call('POST', '/api/connections')).body.jira.ok, true);
+});
+
+test('the Jira e-mail can be entered, and the one that works is kept', async () => {
+  const read = async (jiraEmail) =>
+    (await call('POST', '/api/import', { jiraKey: 'DEMO-500', jiraEmail }, { 'X-User': 'Ira' })).body;
+  const suggested = async () => (await call('GET', '/api/recent')).body.jiraEmail;
+  goodEmail = 'sam.rivera@example.com';
+  const wrong = await read('jd12345@example.com');
+  assert.match(wrong.errors[0].message, /did not accept jd12345@example\.com/);
+  assert.equal(wrong.jiraEmail, undefined);
+  assert.notEqual(await suggested(), 'jd12345@example.com', 'a wrong one is not kept');
+  const right = await read(goodEmail);
+  assert.deepEqual([right.errors, right.jiraEmail], [[], goodEmail]);
+  assert.equal(await suggested(), goodEmail);
+  assert.match((await read('a:b@example.com')).errors[0].message, /not an e-mail/);
+  goodEmail = 'a@example.com';
+  assert.equal((await read('sam.rivera@example.com')).jiraEmail, goodEmail, 'JIRA_EMAIL is tried as well');
+  goodEmail = '';
 });
 
 test('what a person entered is remembered', async () => {

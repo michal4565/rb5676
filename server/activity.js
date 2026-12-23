@@ -28,6 +28,7 @@ export class Activity {
     this.store = store;
     this.saving = Promise.resolve(); // one event after the other, so none is lost
     this.lastView = new Map();
+    store.beforeClose(() => this.saving);
   }
 
   /** Saves one event. The person does not wait for it, and a failure here never stops their work. */

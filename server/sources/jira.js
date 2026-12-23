@@ -125,7 +125,7 @@ export async function jiraAccount(conf) {
     throw new SourceError(
       e.status === 404
         ? `There is no Jira at ${conf.base}. Check JIRA_BASE in the .env file. It should look like https://your-site.atlassian.net`
-        : `Jira did not accept the sign-in. JIRA_EMAIL must be the e-mail of your Atlassian account, the same one that works after "-u" in curl, and JIRA_PAT must be a token of that account.`,
+        : `Jira did not accept ${conf.email || 'the sign-in'}. The Jira e-mail must belong to the person who made the token, the same one that works after "-u" in curl. If it is right, the token (JIRA_PAT in the .env file) is wrong, cancelled or expired: create a new one and restart the app.`,
       e.status,
     );
   }

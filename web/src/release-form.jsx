@@ -4,7 +4,15 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Trash2 } from 'lucide-re
 import { Field, Link, Loaded, Note, Page, Section, Table, api, go, useApp, useLoad } from './lib.jsx';
 import { ServicePicker } from './services.jsx';
 
-const NO_SOURCE = { jiraKey: '', confluenceUrl: '', query: '', endText: '', jiraText: '', confluenceText: '' };
+const NO_SOURCE = {
+  jiraKey: '',
+  jiraEmail: '',
+  confluenceUrl: '',
+  query: '',
+  endText: '',
+  jiraText: '',
+  confluenceText: '',
+};
 const EMPTY_RELEASE = {
   title: '',
   type: 'planned',
@@ -54,7 +62,7 @@ const fromEntry = ({ jiraKey = '', confluenceUrl = '', query = '', endText = '' 
 export function NewRelease() {
   const { status, run, canEdit } = useApp();
   const [kept] = useState(readDraft);
-  const [source, setSource] = useState(kept.source || NO_SOURCE);
+  const [source, setSource] = useState({ ...NO_SOURCE, ...kept.source });
   const [found, setFound] = useState(kept.found || null);
   const [release, setRelease] = useState(kept.release || null);
   const [busy, setBusy] = useState(false);
@@ -64,7 +72,11 @@ export function NewRelease() {
   useEffect(() => {
     if (!recent.data) return;
     const last = recent.data.entries[0] || { confluenceUrl: recent.data.teamPage };
-    setSource((now) => (Object.values(now).some(Boolean) ? now : fromEntry(last)));
+    setSource((now) => {
+      const { jiraEmail, ...rest } = now;
+      const start = Object.values(rest).some(Boolean) ? now : fromEntry(last);
+      return { ...start, jiraEmail: jiraEmail || recent.data.jiraEmail };
+    });
   }, [recent.data]);
   useEffect(() => {
     try {
@@ -73,6 +85,9 @@ export function NewRelease() {
       /* too large to keep */
     }
   }, [source, found, release]);
+
+  // The e-mail stays when another ticket is chosen.
+  const use = (entry) => setSource((now) => ({ ...fromEntry(entry), jiraEmail: now.jiraEmail }));
 
   const input = (key, rest) => (
     <input value={source[key]} onChange={(e) => setSource({ ...source, [key]: e.target.value })} {...rest} />
@@ -87,17 +102,18 @@ export function NewRelease() {
     if (answer) {
       setFound(answer);
       setRelease(answer.draft);
+      if (answer.jiraEmail) setSource((now) => ({ ...now, jiraEmail: answer.jiraEmail }));
       recent.reload();
     }
   };
   const startAgain = () => {
     setFound(null);
     setRelease(null);
-    setSource(fromEntry(entries[0] || { confluenceUrl: teamPage }));
+    use(entries[0] || { confluenceUrl: teamPage });
   };
   const forget = async () => {
     if (await run(() => api('DELETE', '/recent'), 'Your earlier entries were removed')) {
-      setSource(NO_SOURCE);
+      use({});
       recent.reload();
     }
   };
@@ -126,7 +142,7 @@ export function NewRelease() {
           <div className="recent">
             <span className="small muted">Used before:</span>
             {entries.slice(0, 5).map((e) => (
-              <button key={e.at} type="button" className="chip" title={e.title} onClick={() => setSource(fromEntry(e))}>
+              <button key={e.at} type="button" className="chip" title={e.title} onClick={() => use(e)}>
                 {[e.jiraKey, e.query].filter(Boolean).join(', ') || `Page ${e.confluenceUrl}`}
               </button>
             ))}
@@ -146,6 +162,11 @@ export function NewRelease() {
             <Field label="Jira ticket number (RFP)" hint={status.jiraAddress && `From ${status.jiraAddress}`}>
               {input('jiraKey', { placeholder: 'ABC-12345' })}
             </Field>
+            {status.jiraNeedsEmail && (
+              <Field label="Jira e-mail" hint="Of the person who made the Jira token. Kept when it works.">
+                {input('jiraEmail', { type: 'email', placeholder: 'first.last@company.com' })}
+              </Field>
+            )}
             <Field
               label="Confluence page number"
               hint={status.confluenceAddress && `From ${status.confluenceAddress}. A page link works too.`}

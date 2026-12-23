@@ -83,13 +83,14 @@ export function loadConfig(env = process.env) {
     starterDir: absolute('starter-documents'),
     databaseUrl: env.DATABASE_URL || '',
     caFile: env.RUNBOOK_CA_FILE || '', // the company certificate, for Jira, Confluence and the directory
+    emailDomain: env.RUNBOOK_EMAIL_DOMAIN || '', // for the Jira e-mail first.last@domain
     auth: readAuth(env),
     jira: {
       base: url(env.JIRA_BASE),
       email: env.JIRA_EMAIL || '',
       token: env.JIRA_PAT || '',
       // Jira Cloud uses basic (e-mail + token). Jira Data Center uses bearer.
-      auth: env.JIRA_AUTH || (env.JIRA_EMAIL ? 'basic' : 'bearer'),
+      auth: env.JIRA_AUTH || (env.JIRA_EMAIL || /\.atlassian\.net/i.test(env.JIRA_BASE) ? 'basic' : 'bearer'),
       apiVersion: env.JIRA_API_VERSION || '3',
     },
     confluence: {
