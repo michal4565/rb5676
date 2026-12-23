@@ -280,7 +280,7 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
   // ---- Many at once: whole phases, chosen steps, and "successful" for services in an environment
   api.post(
     '/runbooks/:id/finish',
-    change((rb, body, by) => finishMany(rb, body, by)),
+    change((rb, body, by) => finishMany(rb, { ...body, comment: safe(body.comment, 1000) }, by)),
   );
   api.post(
     '/runbooks/:id/finish/undo',

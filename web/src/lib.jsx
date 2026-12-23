@@ -299,3 +299,11 @@ export function SaveInput({ value, onSave, ...rest }) {
     />
   );
 }
+
+/** Rounded down, so 100 is only shown when everything is finished. */
+export const percent = (done, total) => (total ? Math.floor((done / total) * 100) : 0);
+export const Progress = ({ done, total }) => (
+  <span className="num nowrap">
+    <progress value={done} max={total || 1} aria-hidden="true" /> {percent(done, total)}%
+  </span>
+);

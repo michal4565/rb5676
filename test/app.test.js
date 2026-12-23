@@ -374,7 +374,14 @@ test('many steps and deployments are finished with one click, and it can be undo
 
   const prod = results.map((r) => ({ ...r, env: 'PROD' }));
   assert.equal((await call('POST', `${u}/finish`, { results: prod })).status, 409, 'PROD needs a change number');
-  v = (await call('POST', `${u}/finish`, { results: prod, changeNumber: 'CHG0012345' })).body;
+  const early = { phases: ['pre'], comment: 'All checks passed' };
+  v = (await call('POST', `${u}/finish`, early)).body;
+  const pre = () => v.phases.find((p) => p.id === 'pre').steps.map((s) => s.comment || '');
+  assert.deepEqual([pre()[0], pre()[1]], ['All checks passed', ''], 'the comment is kept once for each part');
+  v = (await call('POST', `${u}/finish/undo`)).body;
+  assert.equal(pre()[0], '', 'undo also takes the comment back');
+  v = (await call('POST', `${u}/finish`, { results: prod, changeNumber: 'CHG0012345', comment: 'Smooth' })).body;
+  assert.equal(v.matrix[prod[0].targetId].PROD.note, 'Smooth');
   assert.deepEqual([v.status, v.matrix[prod[0].targetId].PROD.status], ['deploying', 'success']);
 
   // Changed by a person after the click, so undo leaves it alone.

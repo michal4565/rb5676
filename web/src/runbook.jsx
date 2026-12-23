@@ -1,4 +1,5 @@
 // One runbook: the header with the facts, the list of phases, and the chosen part.
+import { ChevronRight } from 'lucide-react';
 import {
   Link,
   Loaded,
@@ -7,6 +8,7 @@ import {
   State,
   StepIcon,
   Ticket,
+  Progress,
   api,
   fmtDate,
   fmtTime,
@@ -19,15 +21,9 @@ import {
 import { Follow, followUrl } from './follow.jsx';
 import { Downloads, Journey } from './start-panel.jsx';
 import { Overview } from './runbook-overview.jsx';
+import { HEADINGS, MarkAllDone } from './quick-finish.jsx';
 import { FINISHED, Phase } from './runbook-steps.jsx';
 import { Signoff } from './runbook-signoff.jsx';
-
-const GROUPS = [
-  ['before', 'Before the window'],
-  ['during', 'Change window'],
-  ['after', 'After the deployment'],
-  ['if-needed', 'Only if needed'],
-];
 
 export function Runbook({ id }) {
   const { run, canEdit } = useApp();
@@ -64,7 +60,7 @@ export function Runbook({ id }) {
         if (part === 'follow') return <Follow {...shared} wanted={wanted} />;
         return (
           <>
-            <RunbookHeader {...shared} open={open} showDownloads={part !== 'overview' || !shared.editable} />
+            <RunbookHeader {...shared} open={open} isOverview={part === 'overview'} />
             {shared.editable && rb.newerDocs.length > 0 && (
               <Note kind="warn" title="Newer procedures are available">
                 {rb.newerDocs.join(', ')} changed after this runbook was built. Finished steps stay finished.{' '}
@@ -93,10 +89,10 @@ const Fact = ({ label, children }) => (
   </div>
 );
 
-function RunbookHeader({ rb, act, closed, editable, open, showDownloads }) {
+function RunbookHeader({ rb, act, closed, editable, open, isOverview }) {
   const { status } = useApp();
   const r = rb.release;
-  const { done, total } = rb.progress;
+  const showDownloads = !isOverview || !editable; // the overview has its own panel for them
   return (
     <header className="runbook-head">
       <div className="title">
@@ -146,24 +142,23 @@ function RunbookHeader({ rb, act, closed, editable, open, showDownloads }) {
         <Fact label="Change window">{fmtWindow(r) || fmtDate(r.dates.prod)}</Fact>
         <Fact label="Main deployer">{r.deployer}</Fact>
         <Fact label="Secondary deployer">{r.secondDeployer}</Fact>
-        <Fact label="Steps finished">
-          <progress value={done} max={total || 1} aria-hidden="true" />{' '}
-          <span className="num">
-            {done} of {total}
-          </span>
+        <Fact label="Progress">
+          <Progress {...rb.progress} />
         </Fact>
       </dl>
       <Journey rb={rb} open={open} />
+      {editable && !isOverview && <MarkAllDone rb={rb} act={act} />}
     </header>
   );
 }
 
-function phaseStatus(phase) {
-  if (phase.steps.some((s) => s.status === 'failed')) return 'failed';
-  if (phase.steps.every((s) => FINISHED.includes(s.status))) return 'done';
-  return phase.steps.some((s) => s.status !== 'todo') ? 'doing' : 'todo';
+function statusOf(steps) {
+  if (steps.some((s) => s.status === 'failed')) return 'failed';
+  if (steps.every((s) => FINISHED.includes(s.status))) return 'done';
+  return steps.some((s) => s.status !== 'todo') ? 'doing' : 'todo';
 }
 
+/** Only the headings. A heading opens when somebody clicks it, or when one of its parts is on the screen. */
 function Phases({ rb, part, open }) {
   const item = (id, label, extra) => (
     <li key={id}>
@@ -176,35 +171,25 @@ function Phases({ rb, part, open }) {
   return (
     <nav className="phases noprint" aria-label="Parts of the runbook">
       <ol>{item('overview', 'Overview')}</ol>
-      {GROUPS.map(([when, label]) => {
-        const phases = rb.phases.filter((p) => p.when === when);
+      {HEADINGS.map(([label, belongs]) => {
+        const phases = rb.phases.filter(belongs);
         if (!phases.length) return null;
-        return (
-          <details key={when} open>
-            <summary>
-              {label}
-              <small className="num">
-                {phases.filter((p) => phaseStatus(p) === 'done').length}/{phases.length}
-              </small>
-            </summary>
-            <ol>
-              {phases.map((p) => {
-                const finished = p.steps.filter((s) => FINISHED.includes(s.status)).length;
-                return (
-                  <li key={p.id}>
-                    <button aria-current={part === p.id ? 'true' : undefined} onClick={() => open(p.id)}>
-                      <StepIcon status={phaseStatus(p)} />
-                      <span>
-                        {p.number}. {p.title}
-                      </span>
-                      <small className="num" aria-label={`${finished} of ${p.steps.length} finished`}>
-                        {finished}/{p.steps.length}
-                      </small>
-                    </button>
-                  </li>
-                );
-              })}
+        const icon = <StepIcon status={statusOf(phases.flatMap((p) => p.steps))} />;
+        if (phases.length === 1)
+          return (
+            <ol className="heading" key={label}>
+              {item(phases[0].id, label, icon)}
             </ol>
+          );
+        const isHere = phases.some((p) => p.id === part);
+        return (
+          <details key={`${label} ${isHere}`} open={isHere}>
+            <summary>
+              {icon}
+              <span>{label}</span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </summary>
+            <ol>{phases.map((p) => item(p.id, `${p.number}. ${p.title}`, <StepIcon status={statusOf(p.steps)} />))}</ol>
           </details>
         );
       })}

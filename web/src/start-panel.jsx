@@ -22,27 +22,32 @@ export function Downloads({ rb, onDownload }) {
 
 const toRecord = () => document.getElementById('record')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
+/** After a download: please come back and record the results. */
+export function Reminder({ rb }) {
+  const { downloaded: file } = rb;
+  if (!rb.needsRecord) return null;
+  return (
+    <section className="reminder enter" role="status">
+      <div>
+        <h2>Back from the deployment? Please record the results.</h2>
+        <p>
+          {file.by} downloaded the {file.format} file, {fmtTime(file.at, rb.release.timeZone)}. If all went well, one
+          click on Mark everything done records it all. The part and step numbers here are the same as in the file.
+        </p>
+      </div>
+      <button className="primary" onClick={toRecord}>
+        Record the results
+      </button>
+    </section>
+  );
+}
+
 export function StartPanel({ rb, reload }) {
   const items = itemsOf(rb);
   const next = items.find((i) => i.isOpen);
   const started = items.some((i) => !i.isOpen);
-  const { downloaded: file } = rb;
   return (
     <>
-      {rb.needsRecord && (
-        <section className="reminder enter" role="status">
-          <div>
-            <h2>Back from the deployment? Please record the results.</h2>
-            <p>
-              {file.by} downloaded the {file.format} file, {fmtTime(file.at, rb.release.timeZone)}. If all went well,
-              one click below records everything. The part and step numbers here are the same as in the file.
-            </p>
-          </div>
-          <button className="primary" onClick={toRecord}>
-            Record the results
-          </button>
-        </section>
-      )}
       <div className="ways">
         <section className="way main">
           <MonitorPlay size={30} aria-hidden="true" />
@@ -104,12 +109,7 @@ export function Journey({ rb, open }) {
       {parts.map((p, i) => (
         <li key={p.label} className={p.failed ? 'failed' : p.done === p.total ? 'done' : i === now ? 'now' : ''}>
           <button onClick={() => open(p.to)}>
-            <span>
-              {p.label}
-              <small className="num">
-                {p.done}/{p.total}
-              </small>
-            </span>
+            <span>{p.label}</span>
             <span className="meter" aria-hidden="true">
               <i style={{ transform: `scaleX(${p.total ? p.done / p.total : 0})` }} />
             </span>

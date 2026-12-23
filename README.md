@@ -58,10 +58,16 @@ The browser turns the speech into text. Unless it can do that on the computer it
 
 ## Finish with few clicks
 
-The Overview of every runbook has **Quick finish**, with one line for each stage: checks, DEV, UAT, go or no-go, PROD, COB, and the checks after the deployment.
+A runbook opens with only its main headings: pre-deployment checks, DEV, UAT, go or no-go, PROD, COB, and the checks after the deployment. Each heading has its own button that marks all of it done, and **Mark everything done** does all headings. The steps stay closed until you open a heading.
 
-- **All done** or **All successful** finishes the whole stage. It marks the steps and records the result of each service.
-- Open a stage to finish one service, or tick several and choose **Finish selected**. **Finish everything** does all stages.
+The same buttons are at the top of every other page of the runbook, also in step by step.
+
+You can write a comment first. It is optional, and is kept with each deployment and with the first step of each part.
+
+In step by step, **Whole part done** finishes all steps of the part you are in. On the Overview:
+
+- **Mark all done** or **Mark all successful** finishes a whole heading. It marks the steps and records the result of each service.
+- Open a heading to finish one service, or tick several and mark them together.
 - Inside a part, tick some steps, or choose **Mark all done**. You can still go through the steps one by one.
 - **Undo** takes the last click back.
 

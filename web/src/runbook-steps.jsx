@@ -1,7 +1,7 @@
 // One phase of the runbook as a run sheet. The next step to do is open; the others are one line each.
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, ImagePlus, Plus } from 'lucide-react';
-import { UndoLast, resultsOf, useFinish } from './quick-finish.jsx';
+import { resultsOf, useFinish } from './quick-finish.jsx';
 import { Speak } from './speak.jsx';
 import { Field, Html, Link, Note, Section, State, StepIcon, Table, fmtTime, formValues, useApp } from './lib.jsx';
 
@@ -65,7 +65,6 @@ export function Phase({ phase, rb, act, editable, next: nextPhase, open, wanted 
           )}
         </div>
       </header>
-      {editable && <UndoLast rb={rb} act={act} />}
       {askNumber}
       {phase.manual && (
         <Note kind="warn">This service is deployed by hand. Check that these steps fit it before you start.</Note>

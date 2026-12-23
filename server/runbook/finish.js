@@ -4,7 +4,8 @@ import { DEPLOY_STATUS, ENVS, NOT_DEPLOYED, changeNumber, fail, list, log, now, 
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
- * body: { phases: ['pre'], steps: ['key of a step'], results: [{ targetId, env }], changeNumber }
+ * body: { phases: ['pre'], steps: ['key of a step'], results: [{ targetId, env }], changeNumber, comment }
+ * comment is optional. It is kept with each deployment, and with the first step of each part.
  * Only open work is finished. A step or deployment that failed is a finding, so it stays until a person changes it.
  */
 export function finishMany(rb, body, by) {
@@ -31,13 +32,25 @@ export function finishMany(rb, body, by) {
     by,
     at,
     status: rb.status,
-    steps: steps.map(({ key, status, by, at }) => ({ key, status, by, at })),
+    steps: steps.map(({ key, status, by, at, comment }) => ({ key, status, by, at, comment })),
     results: results.map(({ target, env }) => ({ targetId: target.id, env, before: rb.matrix[target.id][env] })),
   };
   // A step that only says "write this procedure" was not done, so it is recorded as not needed.
   for (const s of steps) Object.assign(s, { status: s.missing ? 'na' : 'done', by, at });
+  const { comment = '' } = body;
+  for (const p of rb.phases) {
+    const first = p.steps.find((s) => steps.includes(s));
+    if (comment && first) first.comment = [first.comment, comment].filter(Boolean).join('\n');
+  }
   for (const { target, env } of results)
-    rb.matrix[target.id][env] = { ...NOT_DEPLOYED, status: 'success', build: target.build || '', by, at };
+    rb.matrix[target.id][env] = {
+      ...NOT_DEPLOYED,
+      status: 'success',
+      build: target.build || '',
+      note: comment || rb.matrix[target.id][env].note || '',
+      by,
+      at,
+    };
   if (inProduction && rb.status === 'preparing') rb.status = 'deploying';
 
   const parts = [
@@ -47,7 +60,7 @@ export function finishMany(rb, body, by) {
       return names.length && `${env} ${DEPLOY_STATUS.success.toLowerCase()}: ${names.join(', ')}`;
     }),
   ];
-  log(rb, by, `With one click: ${parts.filter(Boolean).join('. ')}`);
+  log(rb, by, `With one click: ${[...parts, comment].filter(Boolean).join('. ')}`);
 }
 
 /** Puts back what the last click changed. Anything a person changed after that click is kept. */
@@ -59,5 +72,5 @@ export function undoFinish(rb, by) {
     if (rb.matrix[targetId]?.[env].at === last.at) rb.matrix[targetId][env] = before;
   if (rb.status === 'deploying') rb.status = last.status;
   rb.lastFinish = null;
-  log(rb, by, 'Undid the last click on Quick finish');
+  log(rb, by, 'Undid the last "mark all done"');
 }

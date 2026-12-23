@@ -1,10 +1,9 @@
 import { useState } from 'react';
-import { Empty, Link, Loaded, Note, Page, Section, State, Table, fmtDate, useApp, useLoad } from './lib.jsx';
+import { Empty, Link, Loaded, Note, Page, Progress, Section, State, Table, fmtDate, useApp, useLoad } from './lib.jsx';
 
 const Missing = ({ children }) => <span className="muted">{children}</span>;
 
 function Row({ r }) {
-  const { done, total } = r.progress;
   return (
     <tr>
       <td>
@@ -20,7 +19,7 @@ function Row({ r }) {
       <td className="mono">{r.changeNumber || <Missing>Not entered</Missing>}</td>
       <td>{r.deployer || <Missing>Not set</Missing>}</td>
       <td className="num nowrap">
-        <progress value={done} max={total || 1} aria-label={`${done} of ${total} steps`} /> {done}/{total}
+        <Progress {...r.progress} />
       </td>
       <td className="small">{r.status === 'closed' ? '' : r.waitingFor.join(', ') || 'Nobody'}</td>
     </tr>
@@ -78,8 +77,7 @@ export function Releases() {
                   <ul>
                     {toRecord.map((r) => (
                       <li key={r.id}>
-                        <Link to={`/runbooks/${r.id}#record`}>{r.title}</Link>: {r.progress.done} of {r.progress.total}{' '}
-                        steps
+                        <Link to={`/runbooks/${r.id}#record`}>{r.title}</Link>
                       </li>
                     ))}
                   </ul>
@@ -103,7 +101,7 @@ export function Releases() {
                   />
                 </div>
                 <Table
-                  columns={['Release', 'Status', 'PROD date', 'Change', 'Deployer', 'Steps', 'Sign-off waiting for']}
+                  columns={['Release', 'Status', 'PROD date', 'Change', 'Deployer', 'Progress', 'Sign-off waiting for']}
                 >
                   {rows.map((r) => (
                     <Row key={r.id} r={r} />

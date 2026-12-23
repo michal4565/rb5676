@@ -1,6 +1,7 @@
 // Finishing work with few clicks: a whole stage, some chosen parts, or everything. Every click can be undone.
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Undo2 } from 'lucide-react';
+import { Check, CheckCheck, ChevronDown, ChevronRight, Undo2, X } from 'lucide-react';
+import { Speak } from './speak.jsx';
 import { Field, Note, Section, State, StepIcon, fmtTime, formValues, useApp } from './lib.jsx';
 
 const isOpen = (status) => ['todo', 'doing'].includes(status);
@@ -37,6 +38,16 @@ function lineOf(rb, label, phase, result) {
   };
 }
 
+/** The parts in the list on the left, under the same few headings. */
+export const HEADINGS = [
+  ['Pre-deployment checks', (p) => p.when === 'before' && !/^(uat\.|go$)/.test(p.id)],
+  ['UAT deployment', (p) => p.id.startsWith('uat.')],
+  ['Go or no-go', (p) => p.id === 'go'],
+  ['PROD deployment', (p) => p.when === 'during'],
+  ['Checks after the deployment', (p) => p.when === 'after'],
+  ['Rollback, only if needed', (p) => p.when === 'if-needed'],
+];
+
 /** The runbook as a few stages, in the order of the work. */
 function stagesOf(rb) {
   const phase = (id) => rb.phases.find((p) => p.id === id);
@@ -45,13 +56,23 @@ function stagesOf(rb) {
     rb.release.targets.map((t) => lineOf(rb, t.name, prefix && phase(`${prefix}.${t.id}`), { targetId: t.id, env }));
   const isEarly = (line) => !/^(uat\.|go\/)/.test(line.key);
   return [
-    { id: 'checks', title: 'Checks and settings before the deployment', lines: lines('before').filter(isEarly) },
-    { id: 'DEV', title: 'DEV deployment', env: true, lines: deployed('DEV') },
-    { id: 'UAT', title: 'UAT deployment', env: true, lines: deployed('UAT', 'uat') },
-    { id: 'go', title: 'Go or no-go', lines: phase('go') ? [lineOf(rb, 'Go or no-go', phase('go'))] : [] },
-    { id: 'PROD', title: 'PROD deployment', env: true, lines: deployed('PROD', 'deploy') },
-    { id: 'COB', title: 'COB deployment', env: true, lines: deployed('COB') },
-    { id: 'after', title: 'Checks after the deployment', lines: lines('after') },
+    {
+      id: 'checks',
+      short: 'Pre-deployment checks',
+      title: 'Pre-deployment checks',
+      lines: lines('before').filter(isEarly),
+    },
+    { id: 'DEV', short: 'DEV', title: 'DEV deployment', env: true, lines: deployed('DEV') },
+    { id: 'UAT', short: 'UAT', title: 'UAT deployment', env: true, lines: deployed('UAT', 'uat') },
+    {
+      id: 'go',
+      short: 'Go or no-go',
+      title: 'Go or no-go',
+      lines: phase('go') ? [lineOf(rb, 'Go or no-go', phase('go'))] : [],
+    },
+    { id: 'PROD', short: 'PROD', title: 'PROD deployment', env: true, lines: deployed('PROD', 'deploy') },
+    { id: 'COB', short: 'COB', title: 'COB deployment', env: true, lines: deployed('COB') },
+    { id: 'after', short: 'Checks after', title: 'Checks after the deployment', lines: lines('after') },
   ].filter((s) => s.lines.length);
 }
 
@@ -108,17 +129,13 @@ export function useFinish(rb, act, afterNumber = () => {}) {
   return [finish, askNumber];
 }
 
-export function UndoLast({ rb, act }) {
+function UndoLast({ rb, act }) {
   const last = rb.lastFinish;
   if (!last) return null;
-  const what = [
-    last.steps.length && plural(last.steps.length, 'step'),
-    last.results.length && plural(last.results.length, 'deployment'),
-  ].filter(Boolean);
   return (
     <div className="row small undo noprint">
       <span className="muted">
-        Last click: {what.join(' and ')} finished by {last.by}, {fmtTime(last.at, rb.release.timeZone)}
+        Last marked done by {last.by}, {fmtTime(last.at, rb.release.timeZone)}
       </span>
       <button className="plain" onClick={() => act('POST', '/finish/undo', {}, 'Undone')}>
         <Undo2 size={16} aria-hidden="true" />
@@ -128,32 +145,101 @@ export function UndoLast({ rb, act }) {
   );
 }
 
+const openLines = (lines) => lines.filter((l) => l.open);
 const together = (lines) => ({
   phases: lines.flatMap((l) => l.phases),
   results: lines.flatMap((l) => l.results),
 });
 
+/** What "Mark all done" and the list of headings share: mark(lines), an optional comment, and undo. */
+function useMark(rb, act, onDone = () => {}) {
+  const [comment, setComment] = useState('');
+  const done = (next) => {
+    setComment('');
+    onDone(next);
+  };
+  const [finish, askNumber] = useFinish(rb, act, done);
+  const mark = async (lines) => {
+    const next = await finish({ ...together(openLines(lines)), comment });
+    // When the window asked for the change number, useFinish calls done by itself.
+    if (next) done(next);
+  };
+  const extras = (hasOpen) => (
+    <>
+      {hasOpen && (
+        <Speak>
+          <input
+            aria-label="Comment for the next click"
+            placeholder="Comment (optional). Write it first, then click a button."
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+          />
+        </Speak>
+      )}
+      <UndoLast rb={rb} act={act} />
+      {askNumber}
+    </>
+  );
+  return [mark, extras];
+}
+
+/** One button for each stage, for the pages that show steps. The overview has the list of headings instead. */
+export function MarkAllDone({ rb, act, onDone }) {
+  const [mark, extras] = useMark(rb, act, onDone);
+  const stages = stagesOf(rb);
+  const all = openLines(stages.flatMap((s) => s.lines));
+  return (
+    <section className="mark-all noprint" aria-label="Mark all done">
+      <div className="row">
+        <b>Mark all done</b>
+        {stages.map((s) => {
+          const isOpen = openLines(s.lines).length > 0;
+          const hasFailed = s.lines.some((l) => l.status === 'failed');
+          const Icon = hasFailed ? X : Check;
+          return (
+            <button
+              key={s.id}
+              className={isOpen ? '' : hasFailed ? 'failed' : 'finished'}
+              disabled={!isOpen}
+              title={isOpen ? `${s.title}: mark all as ${s.env ? 'successful' : 'done'}` : `${s.title}: finished`}
+              onClick={() => mark(s.lines)}
+            >
+              {!isOpen && <Icon size={16} aria-hidden="true" />}
+              {s.short}
+            </button>
+          );
+        })}
+        {all.length > 0 && (
+          <button className="primary" onClick={() => mark(all)}>
+            <CheckCheck size={16} aria-hidden="true" />
+            Everything
+          </button>
+        )}
+      </div>
+      {extras(all.length > 0)}
+    </section>
+  );
+}
+
+/** The runbook as a few headings. Each has one button for all of it, and opens only when somebody wants the detail. */
 export function QuickFinish({ rb, act, open }) {
   const [chosen, setChosen] = useState([]); // keys of lines
   const [shown, setShown] = useState([]); // ids of stages that show their lines
-  const [finish, askNumber] = useFinish(rb, act);
+  const [mark, extras] = useMark(rb, act, () => setChosen([]));
   const stages = stagesOf(rb);
-  const allOpen = stages.flatMap((s) => s.lines).filter((l) => l.open);
+  const allOpen = openLines(stages.flatMap((s) => s.lines));
   const selected = allOpen.filter((l) => chosen.includes(l.key));
 
   const choose = (lines, on) => {
-    const keys = lines.filter((l) => l.open).map((l) => l.key);
+    const keys = openLines(lines).map((l) => l.key);
     setChosen((old) => [...old.filter((k) => !keys.includes(k)), ...(on ? keys : [])]);
-  };
-  const finishLines = async (lines) => {
-    if (await finish(together(lines.filter((l) => l.open)))) setChosen([]);
   };
   const toggle = (id) => setShown((old) => (old.includes(id) ? old.filter((x) => x !== id) : [...old, id]));
 
   return (
     <Section
-      title="Quick finish: record the results"
-      about="One click finishes a whole stage. Open a stage to do one service, or tick several and finish them together."
+      title="The deployment"
+      about="One click finishes a whole heading. Open a heading only when you want the details."
       id="record"
       className="section quick noprint"
       actions={
@@ -162,12 +248,17 @@ export function QuickFinish({ rb, act, open }) {
             <button className="plain" onClick={() => setChosen([])}>
               Clear
             </button>
-            <button className="primary" onClick={() => finishLines(selected)}>
-              Finish {selected.length} selected
+            <button className="primary" onClick={() => mark(selected)}>
+              Mark {selected.length} selected done
             </button>
           </div>
         ) : (
-          allOpen.length > 0 && <button onClick={() => finishLines(allOpen)}>Finish everything</button>
+          allOpen.length > 0 && (
+            <button className="primary" onClick={() => mark(allOpen)}>
+              <CheckCheck size={16} aria-hidden="true" />
+              Mark everything done
+            </button>
+          )
         )
       }
       flush
@@ -179,15 +270,14 @@ export function QuickFinish({ rb, act, open }) {
             stage={stage}
             chosen={chosen}
             choose={choose}
-            finish={finishLines}
+            finish={mark}
             isShown={shown.includes(stage.id)}
             toggle={() => toggle(stage.id)}
             openPart={open}
           />
         ))}
       </ul>
-      <UndoLast rb={rb} act={act} />
-      {askNumber}
+      <div className="extras">{extras(allOpen.length > 0)}</div>
     </Section>
   );
 }
@@ -228,11 +318,12 @@ function Stage({ stage, chosen, choose, finish, isShown, toggle, openPart }) {
           <StepIcon status={status} />
           <b>{title}</b>
           <span className="small muted">
-            {lines.length - left} of {plural(lines.length, env ? 'service' : 'part')} finished
+            {env && plural(lines.length, 'service')}
+            {status === 'doing' && `${env ? ', ' : ''}in progress`}
           </span>
         </button>
         {left > 0 ? (
-          <button onClick={() => finish(lines)}>{lines.length === 1 ? `Mark ${verb}` : `All ${verb}`}</button>
+          <button onClick={() => finish(lines)}>{lines.length === 1 ? `Mark ${verb}` : `Mark all ${verb}`}</button>
         ) : (
           <State id={failed ? 'failed' : 'success'}>{failed ? 'Has a failure' : 'Finished'}</State>
         )}

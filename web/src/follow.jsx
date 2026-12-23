@@ -1,8 +1,8 @@
 // Doing the deployment on the screen: one step at a time, in the order of the runbook.
 import { useEffect, useRef } from 'react';
-import { ArrowLeft, ArrowRight, Check, ImagePlus, Undo2, X } from 'lucide-react';
-import { Note, State, StepIcon, fmtTime, fmtWindow, formValues, go } from './lib.jsx';
-import { resultsOf, useFinish } from './quick-finish.jsx';
+import { ArrowLeft, ArrowRight, Check, CheckCheck, ImagePlus, Undo2, X } from 'lucide-react';
+import { Note, State, StepIcon, fmtTime, fmtWindow, formValues, go, percent } from './lib.jsx';
+import { MarkAllDone, resultsOf, useFinish } from './quick-finish.jsx';
 import { AddStep, FINISHED, Plugins, Proof, Signed, StepText, Variables, useStep } from './runbook-steps.jsx';
 import { Speak } from './speak.jsx';
 
@@ -57,10 +57,15 @@ export function Follow({ rb, act, editable, wanted }) {
   /** To the next open step after this one. Then to one that was passed over. Then to the end. */
   const onward = (next) => {
     const now = itemsOf(next);
-    const here = now.findIndex((i) => i.key === item.key);
+    const here = now.findIndex((i) => i.key === item?.key);
     const after = now.findIndex((i, n) => n > here && i.isOpen);
-    const before = now.findIndex((i) => i.isOpen && i.key !== item.key);
+    const before = now.findIndex((i) => i.isOpen && i.key !== item?.key);
     go(followUrl(rb.id, now[after >= 0 ? after : before]?.key || 'end'));
+  };
+
+  /** After a click on "Mark all done": stay on this step when it is still open. */
+  const afterMark = (next) => {
+    if (!itemsOf(next).some((i) => i.key === item?.key && i.isOpen)) onward(next);
   };
 
   return (
@@ -76,13 +81,12 @@ export function Follow({ rb, act, editable, wanted }) {
             {[rb.release.changeNumber, fmtWindow(rb.release)].filter(Boolean).join(' | ')}
           </span>
         </div>
-        <span className="num">
-          {done} of {items.length} finished
-        </span>
+        <span className="num">{percent(done, items.length)}% finished</span>
         <div className="meter" aria-hidden="true">
           <i style={{ transform: `scaleX(${items.length ? done / items.length : 0})` }} />
         </div>
       </header>
+      {editable && <MarkAllDone rb={rb} act={act} onDone={afterMark} />}
       {item ? (
         <div className="follow-body">
           <nav className="phases" aria-label="Steps of this part">
@@ -145,6 +149,12 @@ function OneStep({ item, rb, act, editable, onward }) {
   const target = rb.release.targets.find((t) => t.id === (s.targetId || phase.targetId));
   const finished = FINISHED.includes(s.status);
   const isFirst = phase.steps[0] === s;
+  const [finishMany, askNumber] = useFinish(rb, act, onward);
+  const results = resultsOf(phase);
+  const finishPart = async () => {
+    const next = await finishMany({ phases: [phase.id], results, comment });
+    if (next) onward(next);
+  };
   const finish = async (next) => {
     const rebuilt = await setStatus(next);
     if (rebuilt && next !== 'failed') onward(rebuilt);
@@ -211,6 +221,10 @@ function OneStep({ item, rb, act, editable, onward }) {
               <Check size={18} aria-hidden="true" />
               Done, next step
             </button>
+            <button onClick={finishPart}>
+              <CheckCheck size={18} aria-hidden="true" />
+              {results.length ? `${results[0].env} successful, whole part done` : 'Whole part done'}
+            </button>
             <button className="danger" onClick={() => finish('failed')}>
               It failed
             </button>
@@ -222,6 +236,7 @@ function OneStep({ item, rb, act, editable, onward }) {
             </button>
             <AddStep phase={phase} after={s.key} act={act} label="Add a step after this" />
           </div>
+          {askNumber}
         </footer>
       )}
     </article>

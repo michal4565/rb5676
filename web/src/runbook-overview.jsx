@@ -16,7 +16,7 @@ import {
 } from './lib.jsx';
 import { TimeZoneSelect } from './time-zone.jsx';
 import { QuickFinish } from './quick-finish.jsx';
-import { StartPanel } from './start-panel.jsx';
+import { Reminder, StartPanel } from './start-panel.jsx';
 import { Speak } from './speak.jsx';
 
 const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
@@ -45,8 +45,9 @@ export function Overview({ rb, act, closed, editable, open, reload }) {
         </Note>
       )}
       {mustFix && gaps}
-      {editable && <StartPanel rb={rb} reload={reload} />}
+      {editable && <Reminder rb={rb} />}
       {editable && <QuickFinish rb={rb} act={act} open={open} />}
+      {editable && <StartPanel rb={rb} reload={reload} />}
       {!mustFix && gaps}
       <Deployments rb={rb} act={act} editable={editable} />
       <Details rb={rb} act={act} editable={editable} />

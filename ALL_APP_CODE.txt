@@ -149,7 +149,7 @@ A saved runbook holds a copy of its steps, so a later change to a document does 
 | `server/routes/` | The addresses the browser calls, one file for each subject |
 | `server/documents/` | Word file to steps. `write.js` goes the other way: steps typed in the app become a Word file |
 | `server/sources/` | Reading Jira and Confluence |
-| `server/runbook/` | Making, checking, showing and exporting a runbook. `outline.js` decides the content and order of the finished file; `export-word.js` and `export-html.js` only draw it. `finish.js` is Quick finish and its undo, `links.js` makes tickets and tools clickable, `refresh.js` takes over changed Word documents, `needs.js` says which procedures a release needs and which are missing |
+| `server/runbook/` | Making, checking, showing and exporting a runbook. `outline.js` decides the content and order of the finished file; `export-word.js` and `export-html.js` only draw it. `finish.js` is "mark all done" and its undo, `links.js` makes tickets and tools clickable, `refresh.js` takes over changed Word documents, `needs.js` says which procedures a release needs and which are missing |
 | `server/store/` | Saving: memory, local files, Postgres |
 | `server/catalog.js` | The first list of services, and the default settings |
 | `server/activity.js` | The record of who used the app and what they did, for the Usage page |
@@ -272,10 +272,16 @@ The browser turns the speech into text. Unless it can do that on the computer it
 
 ## Finish with few clicks
 
-The Overview of every runbook has **Quick finish**, with one line for each stage: checks, DEV, UAT, go or no-go, PROD, COB, and the checks after the deployment.
+A runbook opens with only its main headings: pre-deployment checks, DEV, UAT, go or no-go, PROD, COB, and the checks after the deployment. Each heading has its own button that marks all of it done, and **Mark everything done** does all headings. The steps stay closed until you open a heading.
 
-- **All done** or **All successful** finishes the whole stage. It marks the steps and records the result of each service.
-- Open a stage to finish one service, or tick several and choose **Finish selected**. **Finish everything** does all stages.
+The same buttons are at the top of every other page of the runbook, also in step by step.
+
+You can write a comment first. It is optional, and is kept with each deployment and with the first step of each part.
+
+In step by step, **Whole part done** finishes all steps of the part you are in. On the Overview:
+
+- **Mark all done** or **Mark all successful** finishes a whole heading. It marks the steps and records the result of each service.
+- Open a heading to finish one service, or tick several and mark them together.
 - Inside a part, tick some steps, or choose **Mark all done**. You can still go through the steps one by one.
 - **Undo** takes the last click back.
 
@@ -6208,7 +6214,7 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
   // ---- Many at once: whole phases, chosen steps, and "successful" for services in an environment
   api.post(
     '/runbooks/:id/finish',
-    change((rb, body, by) => finishMany(rb, body, by)),
+    change((rb, body, by) => finishMany(rb, { ...body, comment: safe(body.comment, 1000) }, by)),
   );
   api.post(
     '/runbooks/:id/finish/undo',
@@ -7382,7 +7388,8 @@ import { DEPLOY_STATUS, ENVS, NOT_DEPLOYED, changeNumber, fail, list, log, now, 
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /**
- * body: { phases: ['pre'], steps: ['key of a step'], results: [{ targetId, env }], changeNumber }
+ * body: { phases: ['pre'], steps: ['key of a step'], results: [{ targetId, env }], changeNumber, comment }
+ * comment is optional. It is kept with each deployment, and with the first step of each part.
  * Only open work is finished. A step or deployment that failed is a finding, so it stays until a person changes it.
  */
 export function finishMany(rb, body, by) {
@@ -7409,13 +7416,25 @@ export function finishMany(rb, body, by) {
     by,
     at,
     status: rb.status,
-    steps: steps.map(({ key, status, by, at }) => ({ key, status, by, at })),
+    steps: steps.map(({ key, status, by, at, comment }) => ({ key, status, by, at, comment })),
     results: results.map(({ target, env }) => ({ targetId: target.id, env, before: rb.matrix[target.id][env] })),
   };
   // A step that only says "write this procedure" was not done, so it is recorded as not needed.
   for (const s of steps) Object.assign(s, { status: s.missing ? 'na' : 'done', by, at });
+  const { comment = '' } = body;
+  for (const p of rb.phases) {
+    const first = p.steps.find((s) => steps.includes(s));
+    if (comment && first) first.comment = [first.comment, comment].filter(Boolean).join('\n');
+  }
   for (const { target, env } of results)
-    rb.matrix[target.id][env] = { ...NOT_DEPLOYED, status: 'success', build: target.build || '', by, at };
+    rb.matrix[target.id][env] = {
+      ...NOT_DEPLOYED,
+      status: 'success',
+      build: target.build || '',
+      note: comment || rb.matrix[target.id][env].note || '',
+      by,
+      at,
+    };
   if (inProduction && rb.status === 'preparing') rb.status = 'deploying';
 
   const parts = [
@@ -7425,7 +7444,7 @@ export function finishMany(rb, body, by) {
       return names.length && `${env} ${DEPLOY_STATUS.success.toLowerCase()}: ${names.join(', ')}`;
     }),
   ];
-  log(rb, by, `With one click: ${parts.filter(Boolean).join('. ')}`);
+  log(rb, by, `With one click: ${[...parts, comment].filter(Boolean).join('. ')}`);
 }
 
 /** Puts back what the last click changed. Anything a person changed after that click is kept. */
@@ -7437,7 +7456,7 @@ export function undoFinish(rb, by) {
     if (rb.matrix[targetId]?.[env].at === last.at) rb.matrix[targetId][env] = before;
   if (rb.status === 'deploying') rb.status = last.status;
   rb.lastFinish = null;
-  log(rb, by, 'Undid the last click on Quick finish');
+  log(rb, by, 'Undid the last "mark all done"');
 }
 
 /server/runbook/gaps.js
@@ -8115,7 +8134,7 @@ const comeBack = (home) => ({
     table(
       ['What to enter', 'Where'],
       [
-        ['The result of each step, or of a whole part', { text: 'Quick finish', href: `${home}#record` }],
+        ['The result of each step, or of a whole part', { text: 'Mark all done', href: `${home}#record` }],
         ['What went wrong: write it in the comment of the step', { text: 'Overview', href: home }],
         ['Screenshots as evidence', { text: 'Overview', href: home }],
         ['Sign-offs and the final result', { text: 'Updates, sign-off, closing', href: `${home}?part=signoff` }],
@@ -10785,7 +10804,14 @@ test('many steps and deployments are finished with one click, and it can be undo
 
   const prod = results.map((r) => ({ ...r, env: 'PROD' }));
   assert.equal((await call('POST', `${u}/finish`, { results: prod })).status, 409, 'PROD needs a change number');
-  v = (await call('POST', `${u}/finish`, { results: prod, changeNumber: 'CHG0012345' })).body;
+  const early = { phases: ['pre'], comment: 'All checks passed' };
+  v = (await call('POST', `${u}/finish`, early)).body;
+  const pre = () => v.phases.find((p) => p.id === 'pre').steps.map((s) => s.comment || '');
+  assert.deepEqual([pre()[0], pre()[1]], ['All checks passed', ''], 'the comment is kept once for each part');
+  v = (await call('POST', `${u}/finish/undo`)).body;
+  assert.equal(pre()[0], '', 'undo also takes the comment back');
+  v = (await call('POST', `${u}/finish`, { results: prod, changeNumber: 'CHG0012345', comment: 'Smooth' })).body;
+  assert.equal(v.matrix[prod[0].targetId].PROD.note, 'Smooth');
   assert.deepEqual([v.status, v.matrix[prod[0].targetId].PROD.status], ['deploying', 'success']);
 
   // Changed by a person after the click, so undo leaves it alone.
@@ -12858,9 +12884,9 @@ export function DocumentPage({ id }) {
 /web/src/follow.jsx
 // Doing the deployment on the screen: one step at a time, in the order of the runbook.
 import { useEffect, useRef } from 'react';
-import { ArrowLeft, ArrowRight, Check, ImagePlus, Undo2, X } from 'lucide-react';
-import { Note, State, StepIcon, fmtTime, fmtWindow, formValues, go } from './lib.jsx';
-import { resultsOf, useFinish } from './quick-finish.jsx';
+import { ArrowLeft, ArrowRight, Check, CheckCheck, ImagePlus, Undo2, X } from 'lucide-react';
+import { Note, State, StepIcon, fmtTime, fmtWindow, formValues, go, percent } from './lib.jsx';
+import { MarkAllDone, resultsOf, useFinish } from './quick-finish.jsx';
 import { AddStep, FINISHED, Plugins, Proof, Signed, StepText, Variables, useStep } from './runbook-steps.jsx';
 import { Speak } from './speak.jsx';
 
@@ -12915,10 +12941,15 @@ export function Follow({ rb, act, editable, wanted }) {
   /** To the next open step after this one. Then to one that was passed over. Then to the end. */
   const onward = (next) => {
     const now = itemsOf(next);
-    const here = now.findIndex((i) => i.key === item.key);
+    const here = now.findIndex((i) => i.key === item?.key);
     const after = now.findIndex((i, n) => n > here && i.isOpen);
-    const before = now.findIndex((i) => i.isOpen && i.key !== item.key);
+    const before = now.findIndex((i) => i.isOpen && i.key !== item?.key);
     go(followUrl(rb.id, now[after >= 0 ? after : before]?.key || 'end'));
+  };
+
+  /** After a click on "Mark all done": stay on this step when it is still open. */
+  const afterMark = (next) => {
+    if (!itemsOf(next).some((i) => i.key === item?.key && i.isOpen)) onward(next);
   };
 
   return (
@@ -12934,13 +12965,12 @@ export function Follow({ rb, act, editable, wanted }) {
             {[rb.release.changeNumber, fmtWindow(rb.release)].filter(Boolean).join(' | ')}
           </span>
         </div>
-        <span className="num">
-          {done} of {items.length} finished
-        </span>
+        <span className="num">{percent(done, items.length)}% finished</span>
         <div className="meter" aria-hidden="true">
           <i style={{ transform: `scaleX(${items.length ? done / items.length : 0})` }} />
         </div>
       </header>
+      {editable && <MarkAllDone rb={rb} act={act} onDone={afterMark} />}
       {item ? (
         <div className="follow-body">
           <nav className="phases" aria-label="Steps of this part">
@@ -13003,6 +13033,12 @@ function OneStep({ item, rb, act, editable, onward }) {
   const target = rb.release.targets.find((t) => t.id === (s.targetId || phase.targetId));
   const finished = FINISHED.includes(s.status);
   const isFirst = phase.steps[0] === s;
+  const [finishMany, askNumber] = useFinish(rb, act, onward);
+  const results = resultsOf(phase);
+  const finishPart = async () => {
+    const next = await finishMany({ phases: [phase.id], results, comment });
+    if (next) onward(next);
+  };
   const finish = async (next) => {
     const rebuilt = await setStatus(next);
     if (rebuilt && next !== 'failed') onward(rebuilt);
@@ -13069,6 +13105,10 @@ function OneStep({ item, rb, act, editable, onward }) {
               <Check size={18} aria-hidden="true" />
               Done, next step
             </button>
+            <button onClick={finishPart}>
+              <CheckCheck size={18} aria-hidden="true" />
+              {results.length ? `${results[0].env} successful, whole part done` : 'Whole part done'}
+            </button>
             <button className="danger" onClick={() => finish('failed')}>
               It failed
             </button>
@@ -13080,6 +13120,7 @@ function OneStep({ item, rb, act, editable, onward }) {
             </button>
             <AddStep phase={phase} after={s.key} act={act} label="Add a step after this" />
           </div>
+          {askNumber}
         </footer>
       )}
     </article>
@@ -13659,6 +13700,14 @@ export function SaveInput({ value, onSave, ...rest }) {
   );
 }
 
+/** Rounded down, so 100 is only shown when everything is finished. */
+export const percent = (done, total) => (total ? Math.floor((done / total) * 100) : 0);
+export const Progress = ({ done, total }) => (
+  <span className="num nowrap">
+    <progress value={done} max={total || 1} aria-hidden="true" /> {percent(done, total)}%
+  </span>
+);
+
 /web/src/main.jsx
 // The frame around every screen: sign-in, menu, messages, and which screen belongs to which address.
 import { useCallback, useEffect, useState } from 'react';
@@ -14162,7 +14211,8 @@ export function WriteSteps({ role, title, docId, onClose, onSaved }) {
 /web/src/quick-finish.jsx
 // Finishing work with few clicks: a whole stage, some chosen parts, or everything. Every click can be undone.
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Undo2 } from 'lucide-react';
+import { Check, CheckCheck, ChevronDown, ChevronRight, Undo2, X } from 'lucide-react';
+import { Speak } from './speak.jsx';
 import { Field, Note, Section, State, StepIcon, fmtTime, formValues, useApp } from './lib.jsx';
 
 const isOpen = (status) => ['todo', 'doing'].includes(status);
@@ -14199,6 +14249,16 @@ function lineOf(rb, label, phase, result) {
   };
 }
 
+/** The parts in the list on the left, under the same few headings. */
+export const HEADINGS = [
+  ['Pre-deployment checks', (p) => p.when === 'before' && !/^(uat\.|go$)/.test(p.id)],
+  ['UAT deployment', (p) => p.id.startsWith('uat.')],
+  ['Go or no-go', (p) => p.id === 'go'],
+  ['PROD deployment', (p) => p.when === 'during'],
+  ['Checks after the deployment', (p) => p.when === 'after'],
+  ['Rollback, only if needed', (p) => p.when === 'if-needed'],
+];
+
 /** The runbook as a few stages, in the order of the work. */
 function stagesOf(rb) {
   const phase = (id) => rb.phases.find((p) => p.id === id);
@@ -14207,13 +14267,23 @@ function stagesOf(rb) {
     rb.release.targets.map((t) => lineOf(rb, t.name, prefix && phase(`${prefix}.${t.id}`), { targetId: t.id, env }));
   const isEarly = (line) => !/^(uat\.|go\/)/.test(line.key);
   return [
-    { id: 'checks', title: 'Checks and settings before the deployment', lines: lines('before').filter(isEarly) },
-    { id: 'DEV', title: 'DEV deployment', env: true, lines: deployed('DEV') },
-    { id: 'UAT', title: 'UAT deployment', env: true, lines: deployed('UAT', 'uat') },
-    { id: 'go', title: 'Go or no-go', lines: phase('go') ? [lineOf(rb, 'Go or no-go', phase('go'))] : [] },
-    { id: 'PROD', title: 'PROD deployment', env: true, lines: deployed('PROD', 'deploy') },
-    { id: 'COB', title: 'COB deployment', env: true, lines: deployed('COB') },
-    { id: 'after', title: 'Checks after the deployment', lines: lines('after') },
+    {
+      id: 'checks',
+      short: 'Pre-deployment checks',
+      title: 'Pre-deployment checks',
+      lines: lines('before').filter(isEarly),
+    },
+    { id: 'DEV', short: 'DEV', title: 'DEV deployment', env: true, lines: deployed('DEV') },
+    { id: 'UAT', short: 'UAT', title: 'UAT deployment', env: true, lines: deployed('UAT', 'uat') },
+    {
+      id: 'go',
+      short: 'Go or no-go',
+      title: 'Go or no-go',
+      lines: phase('go') ? [lineOf(rb, 'Go or no-go', phase('go'))] : [],
+    },
+    { id: 'PROD', short: 'PROD', title: 'PROD deployment', env: true, lines: deployed('PROD', 'deploy') },
+    { id: 'COB', short: 'COB', title: 'COB deployment', env: true, lines: deployed('COB') },
+    { id: 'after', short: 'Checks after', title: 'Checks after the deployment', lines: lines('after') },
   ].filter((s) => s.lines.length);
 }
 
@@ -14270,17 +14340,13 @@ export function useFinish(rb, act, afterNumber = () => {}) {
   return [finish, askNumber];
 }
 
-export function UndoLast({ rb, act }) {
+function UndoLast({ rb, act }) {
   const last = rb.lastFinish;
   if (!last) return null;
-  const what = [
-    last.steps.length && plural(last.steps.length, 'step'),
-    last.results.length && plural(last.results.length, 'deployment'),
-  ].filter(Boolean);
   return (
     <div className="row small undo noprint">
       <span className="muted">
-        Last click: {what.join(' and ')} finished by {last.by}, {fmtTime(last.at, rb.release.timeZone)}
+        Last marked done by {last.by}, {fmtTime(last.at, rb.release.timeZone)}
       </span>
       <button className="plain" onClick={() => act('POST', '/finish/undo', {}, 'Undone')}>
         <Undo2 size={16} aria-hidden="true" />
@@ -14290,32 +14356,101 @@ export function UndoLast({ rb, act }) {
   );
 }
 
+const openLines = (lines) => lines.filter((l) => l.open);
 const together = (lines) => ({
   phases: lines.flatMap((l) => l.phases),
   results: lines.flatMap((l) => l.results),
 });
 
+/** What "Mark all done" and the list of headings share: mark(lines), an optional comment, and undo. */
+function useMark(rb, act, onDone = () => {}) {
+  const [comment, setComment] = useState('');
+  const done = (next) => {
+    setComment('');
+    onDone(next);
+  };
+  const [finish, askNumber] = useFinish(rb, act, done);
+  const mark = async (lines) => {
+    const next = await finish({ ...together(openLines(lines)), comment });
+    // When the window asked for the change number, useFinish calls done by itself.
+    if (next) done(next);
+  };
+  const extras = (hasOpen) => (
+    <>
+      {hasOpen && (
+        <Speak>
+          <input
+            aria-label="Comment for the next click"
+            placeholder="Comment (optional). Write it first, then click a button."
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+          />
+        </Speak>
+      )}
+      <UndoLast rb={rb} act={act} />
+      {askNumber}
+    </>
+  );
+  return [mark, extras];
+}
+
+/** One button for each stage, for the pages that show steps. The overview has the list of headings instead. */
+export function MarkAllDone({ rb, act, onDone }) {
+  const [mark, extras] = useMark(rb, act, onDone);
+  const stages = stagesOf(rb);
+  const all = openLines(stages.flatMap((s) => s.lines));
+  return (
+    <section className="mark-all noprint" aria-label="Mark all done">
+      <div className="row">
+        <b>Mark all done</b>
+        {stages.map((s) => {
+          const isOpen = openLines(s.lines).length > 0;
+          const hasFailed = s.lines.some((l) => l.status === 'failed');
+          const Icon = hasFailed ? X : Check;
+          return (
+            <button
+              key={s.id}
+              className={isOpen ? '' : hasFailed ? 'failed' : 'finished'}
+              disabled={!isOpen}
+              title={isOpen ? `${s.title}: mark all as ${s.env ? 'successful' : 'done'}` : `${s.title}: finished`}
+              onClick={() => mark(s.lines)}
+            >
+              {!isOpen && <Icon size={16} aria-hidden="true" />}
+              {s.short}
+            </button>
+          );
+        })}
+        {all.length > 0 && (
+          <button className="primary" onClick={() => mark(all)}>
+            <CheckCheck size={16} aria-hidden="true" />
+            Everything
+          </button>
+        )}
+      </div>
+      {extras(all.length > 0)}
+    </section>
+  );
+}
+
+/** The runbook as a few headings. Each has one button for all of it, and opens only when somebody wants the detail. */
 export function QuickFinish({ rb, act, open }) {
   const [chosen, setChosen] = useState([]); // keys of lines
   const [shown, setShown] = useState([]); // ids of stages that show their lines
-  const [finish, askNumber] = useFinish(rb, act);
+  const [mark, extras] = useMark(rb, act, () => setChosen([]));
   const stages = stagesOf(rb);
-  const allOpen = stages.flatMap((s) => s.lines).filter((l) => l.open);
+  const allOpen = openLines(stages.flatMap((s) => s.lines));
   const selected = allOpen.filter((l) => chosen.includes(l.key));
 
   const choose = (lines, on) => {
-    const keys = lines.filter((l) => l.open).map((l) => l.key);
+    const keys = openLines(lines).map((l) => l.key);
     setChosen((old) => [...old.filter((k) => !keys.includes(k)), ...(on ? keys : [])]);
-  };
-  const finishLines = async (lines) => {
-    if (await finish(together(lines.filter((l) => l.open)))) setChosen([]);
   };
   const toggle = (id) => setShown((old) => (old.includes(id) ? old.filter((x) => x !== id) : [...old, id]));
 
   return (
     <Section
-      title="Quick finish: record the results"
-      about="One click finishes a whole stage. Open a stage to do one service, or tick several and finish them together."
+      title="The deployment"
+      about="One click finishes a whole heading. Open a heading only when you want the details."
       id="record"
       className="section quick noprint"
       actions={
@@ -14324,12 +14459,17 @@ export function QuickFinish({ rb, act, open }) {
             <button className="plain" onClick={() => setChosen([])}>
               Clear
             </button>
-            <button className="primary" onClick={() => finishLines(selected)}>
-              Finish {selected.length} selected
+            <button className="primary" onClick={() => mark(selected)}>
+              Mark {selected.length} selected done
             </button>
           </div>
         ) : (
-          allOpen.length > 0 && <button onClick={() => finishLines(allOpen)}>Finish everything</button>
+          allOpen.length > 0 && (
+            <button className="primary" onClick={() => mark(allOpen)}>
+              <CheckCheck size={16} aria-hidden="true" />
+              Mark everything done
+            </button>
+          )
         )
       }
       flush
@@ -14341,15 +14481,14 @@ export function QuickFinish({ rb, act, open }) {
             stage={stage}
             chosen={chosen}
             choose={choose}
-            finish={finishLines}
+            finish={mark}
             isShown={shown.includes(stage.id)}
             toggle={() => toggle(stage.id)}
             openPart={open}
           />
         ))}
       </ul>
-      <UndoLast rb={rb} act={act} />
-      {askNumber}
+      <div className="extras">{extras(allOpen.length > 0)}</div>
     </Section>
   );
 }
@@ -14390,11 +14529,12 @@ function Stage({ stage, chosen, choose, finish, isShown, toggle, openPart }) {
           <StepIcon status={status} />
           <b>{title}</b>
           <span className="small muted">
-            {lines.length - left} of {plural(lines.length, env ? 'service' : 'part')} finished
+            {env && plural(lines.length, 'service')}
+            {status === 'doing' && `${env ? ', ' : ''}in progress`}
           </span>
         </button>
         {left > 0 ? (
-          <button onClick={() => finish(lines)}>{lines.length === 1 ? `Mark ${verb}` : `All ${verb}`}</button>
+          <button onClick={() => finish(lines)}>{lines.length === 1 ? `Mark ${verb}` : `Mark all ${verb}`}</button>
         ) : (
           <State id={failed ? 'failed' : 'success'}>{failed ? 'Has a failure' : 'Finished'}</State>
         )}
@@ -15444,12 +15584,11 @@ function Variable({ variable: v, n, change, remove }) {
 
 /web/src/releases.jsx
 import { useState } from 'react';
-import { Empty, Link, Loaded, Note, Page, Section, State, Table, fmtDate, useApp, useLoad } from './lib.jsx';
+import { Empty, Link, Loaded, Note, Page, Progress, Section, State, Table, fmtDate, useApp, useLoad } from './lib.jsx';
 
 const Missing = ({ children }) => <span className="muted">{children}</span>;
 
 function Row({ r }) {
-  const { done, total } = r.progress;
   return (
     <tr>
       <td>
@@ -15465,7 +15604,7 @@ function Row({ r }) {
       <td className="mono">{r.changeNumber || <Missing>Not entered</Missing>}</td>
       <td>{r.deployer || <Missing>Not set</Missing>}</td>
       <td className="num nowrap">
-        <progress value={done} max={total || 1} aria-label={`${done} of ${total} steps`} /> {done}/{total}
+        <Progress {...r.progress} />
       </td>
       <td className="small">{r.status === 'closed' ? '' : r.waitingFor.join(', ') || 'Nobody'}</td>
     </tr>
@@ -15523,8 +15662,7 @@ export function Releases() {
                   <ul>
                     {toRecord.map((r) => (
                       <li key={r.id}>
-                        <Link to={`/runbooks/${r.id}#record`}>{r.title}</Link>: {r.progress.done} of {r.progress.total}{' '}
-                        steps
+                        <Link to={`/runbooks/${r.id}#record`}>{r.title}</Link>
                       </li>
                     ))}
                   </ul>
@@ -15548,7 +15686,7 @@ export function Releases() {
                   />
                 </div>
                 <Table
-                  columns={['Release', 'Status', 'PROD date', 'Change', 'Deployer', 'Steps', 'Sign-off waiting for']}
+                  columns={['Release', 'Status', 'PROD date', 'Change', 'Deployer', 'Progress', 'Sign-off waiting for']}
                 >
                   {rows.map((r) => (
                     <Row key={r.id} r={r} />
@@ -15589,7 +15727,7 @@ import {
 } from './lib.jsx';
 import { TimeZoneSelect } from './time-zone.jsx';
 import { QuickFinish } from './quick-finish.jsx';
-import { StartPanel } from './start-panel.jsx';
+import { Reminder, StartPanel } from './start-panel.jsx';
 import { Speak } from './speak.jsx';
 
 const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
@@ -15618,8 +15756,9 @@ export function Overview({ rb, act, closed, editable, open, reload }) {
         </Note>
       )}
       {mustFix && gaps}
-      {editable && <StartPanel rb={rb} reload={reload} />}
+      {editable && <Reminder rb={rb} />}
       {editable && <QuickFinish rb={rb} act={act} open={open} />}
+      {editable && <StartPanel rb={rb} reload={reload} />}
       {!mustFix && gaps}
       <Deployments rb={rb} act={act} editable={editable} />
       <Details rb={rb} act={act} editable={editable} />
@@ -16098,7 +16237,7 @@ function ReopenForm({ send }) {
 // One phase of the runbook as a run sheet. The next step to do is open; the others are one line each.
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, ImagePlus, Plus } from 'lucide-react';
-import { UndoLast, resultsOf, useFinish } from './quick-finish.jsx';
+import { resultsOf, useFinish } from './quick-finish.jsx';
 import { Speak } from './speak.jsx';
 import { Field, Html, Link, Note, Section, State, StepIcon, Table, fmtTime, formValues, useApp } from './lib.jsx';
 
@@ -16162,7 +16301,6 @@ export function Phase({ phase, rb, act, editable, next: nextPhase, open, wanted 
           )}
         </div>
       </header>
-      {editable && <UndoLast rb={rb} act={act} />}
       {askNumber}
       {phase.manual && (
         <Note kind="warn">This service is deployed by hand. Check that these steps fit it before you start.</Note>
@@ -16526,6 +16664,7 @@ function Step({ step: s, timeZone, act, editable, chosen, choose, isNext, openAt
 
 /web/src/runbook.jsx
 // One runbook: the header with the facts, the list of phases, and the chosen part.
+import { ChevronRight } from 'lucide-react';
 import {
   Link,
   Loaded,
@@ -16534,6 +16673,7 @@ import {
   State,
   StepIcon,
   Ticket,
+  Progress,
   api,
   fmtDate,
   fmtTime,
@@ -16546,15 +16686,9 @@ import {
 import { Follow, followUrl } from './follow.jsx';
 import { Downloads, Journey } from './start-panel.jsx';
 import { Overview } from './runbook-overview.jsx';
+import { HEADINGS, MarkAllDone } from './quick-finish.jsx';
 import { FINISHED, Phase } from './runbook-steps.jsx';
 import { Signoff } from './runbook-signoff.jsx';
-
-const GROUPS = [
-  ['before', 'Before the window'],
-  ['during', 'Change window'],
-  ['after', 'After the deployment'],
-  ['if-needed', 'Only if needed'],
-];
 
 export function Runbook({ id }) {
   const { run, canEdit } = useApp();
@@ -16591,7 +16725,7 @@ export function Runbook({ id }) {
         if (part === 'follow') return <Follow {...shared} wanted={wanted} />;
         return (
           <>
-            <RunbookHeader {...shared} open={open} showDownloads={part !== 'overview' || !shared.editable} />
+            <RunbookHeader {...shared} open={open} isOverview={part === 'overview'} />
             {shared.editable && rb.newerDocs.length > 0 && (
               <Note kind="warn" title="Newer procedures are available">
                 {rb.newerDocs.join(', ')} changed after this runbook was built. Finished steps stay finished.{' '}
@@ -16620,10 +16754,10 @@ const Fact = ({ label, children }) => (
   </div>
 );
 
-function RunbookHeader({ rb, act, closed, editable, open, showDownloads }) {
+function RunbookHeader({ rb, act, closed, editable, open, isOverview }) {
   const { status } = useApp();
   const r = rb.release;
-  const { done, total } = rb.progress;
+  const showDownloads = !isOverview || !editable; // the overview has its own panel for them
   return (
     <header className="runbook-head">
       <div className="title">
@@ -16673,24 +16807,23 @@ function RunbookHeader({ rb, act, closed, editable, open, showDownloads }) {
         <Fact label="Change window">{fmtWindow(r) || fmtDate(r.dates.prod)}</Fact>
         <Fact label="Main deployer">{r.deployer}</Fact>
         <Fact label="Secondary deployer">{r.secondDeployer}</Fact>
-        <Fact label="Steps finished">
-          <progress value={done} max={total || 1} aria-hidden="true" />{' '}
-          <span className="num">
-            {done} of {total}
-          </span>
+        <Fact label="Progress">
+          <Progress {...rb.progress} />
         </Fact>
       </dl>
       <Journey rb={rb} open={open} />
+      {editable && !isOverview && <MarkAllDone rb={rb} act={act} />}
     </header>
   );
 }
 
-function phaseStatus(phase) {
-  if (phase.steps.some((s) => s.status === 'failed')) return 'failed';
-  if (phase.steps.every((s) => FINISHED.includes(s.status))) return 'done';
-  return phase.steps.some((s) => s.status !== 'todo') ? 'doing' : 'todo';
+function statusOf(steps) {
+  if (steps.some((s) => s.status === 'failed')) return 'failed';
+  if (steps.every((s) => FINISHED.includes(s.status))) return 'done';
+  return steps.some((s) => s.status !== 'todo') ? 'doing' : 'todo';
 }
 
+/** Only the headings. A heading opens when somebody clicks it, or when one of its parts is on the screen. */
 function Phases({ rb, part, open }) {
   const item = (id, label, extra) => (
     <li key={id}>
@@ -16703,35 +16836,25 @@ function Phases({ rb, part, open }) {
   return (
     <nav className="phases noprint" aria-label="Parts of the runbook">
       <ol>{item('overview', 'Overview')}</ol>
-      {GROUPS.map(([when, label]) => {
-        const phases = rb.phases.filter((p) => p.when === when);
+      {HEADINGS.map(([label, belongs]) => {
+        const phases = rb.phases.filter(belongs);
         if (!phases.length) return null;
-        return (
-          <details key={when} open>
-            <summary>
-              {label}
-              <small className="num">
-                {phases.filter((p) => phaseStatus(p) === 'done').length}/{phases.length}
-              </small>
-            </summary>
-            <ol>
-              {phases.map((p) => {
-                const finished = p.steps.filter((s) => FINISHED.includes(s.status)).length;
-                return (
-                  <li key={p.id}>
-                    <button aria-current={part === p.id ? 'true' : undefined} onClick={() => open(p.id)}>
-                      <StepIcon status={phaseStatus(p)} />
-                      <span>
-                        {p.number}. {p.title}
-                      </span>
-                      <small className="num" aria-label={`${finished} of ${p.steps.length} finished`}>
-                        {finished}/{p.steps.length}
-                      </small>
-                    </button>
-                  </li>
-                );
-              })}
+        const icon = <StepIcon status={statusOf(phases.flatMap((p) => p.steps))} />;
+        if (phases.length === 1)
+          return (
+            <ol className="heading" key={label}>
+              {item(phases[0].id, label, icon)}
             </ol>
+          );
+        const isHere = phases.some((p) => p.id === part);
+        return (
+          <details key={`${label} ${isHere}`} open={isHere}>
+            <summary>
+              {icon}
+              <span>{label}</span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </summary>
+            <ol>{phases.map((p) => item(p.id, `${p.number}. ${p.title}`, <StepIcon status={statusOf(p.steps)} />))}</ol>
           </details>
         );
       })}
@@ -17423,27 +17546,32 @@ export function Downloads({ rb, onDownload }) {
 
 const toRecord = () => document.getElementById('record')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
+/** After a download: please come back and record the results. */
+export function Reminder({ rb }) {
+  const { downloaded: file } = rb;
+  if (!rb.needsRecord) return null;
+  return (
+    <section className="reminder enter" role="status">
+      <div>
+        <h2>Back from the deployment? Please record the results.</h2>
+        <p>
+          {file.by} downloaded the {file.format} file, {fmtTime(file.at, rb.release.timeZone)}. If all went well, one
+          click on Mark everything done records it all. The part and step numbers here are the same as in the file.
+        </p>
+      </div>
+      <button className="primary" onClick={toRecord}>
+        Record the results
+      </button>
+    </section>
+  );
+}
+
 export function StartPanel({ rb, reload }) {
   const items = itemsOf(rb);
   const next = items.find((i) => i.isOpen);
   const started = items.some((i) => !i.isOpen);
-  const { downloaded: file } = rb;
   return (
     <>
-      {rb.needsRecord && (
-        <section className="reminder enter" role="status">
-          <div>
-            <h2>Back from the deployment? Please record the results.</h2>
-            <p>
-              {file.by} downloaded the {file.format} file, {fmtTime(file.at, rb.release.timeZone)}. If all went well,
-              one click below records everything. The part and step numbers here are the same as in the file.
-            </p>
-          </div>
-          <button className="primary" onClick={toRecord}>
-            Record the results
-          </button>
-        </section>
-      )}
       <div className="ways">
         <section className="way main">
           <MonitorPlay size={30} aria-hidden="true" />
@@ -17505,12 +17633,7 @@ export function Journey({ rb, open }) {
       {parts.map((p, i) => (
         <li key={p.label} className={p.failed ? 'failed' : p.done === p.total ? 'done' : i === now ? 'now' : ''}>
           <button onClick={() => open(p.to)}>
-            <span>
-              {p.label}
-              <small className="num">
-                {p.done}/{p.total}
-              </small>
-            </span>
+            <span>{p.label}</span>
             <span className="meter" aria-hidden="true">
               <i style={{ transform: `scaleX(${p.total ? p.done / p.total : 0})` }} />
             </span>
@@ -18558,15 +18681,36 @@ svg.state {
   box-shadow: var(--shadow);
   padding: 8px 0;
 }
-.phases h2,
+
 .phases summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 14px;
+  cursor: pointer;
+  list-style: none;
+}
+.phases summary > span {
+  flex: 1;
+}
+.phases summary > svg:last-child {
+  margin-top: 3px;
+  transition: transform 0.2s;
+}
+.phases details[open] > summary > svg:last-child {
+  transform: rotate(90deg);
+}
+.phases .heading button {
+  font-weight: 600;
+}
+.phases details ol button {
+  padding-left: 34px;
+}
+.phases h2 {
   padding: 12px 14px 4px;
   font-weight: 600;
   font-size: var(--small);
   color: var(--quiet);
-}
-.phases summary small {
-  float: right;
 }
 .phases details[open] > summary {
   margin-bottom: 0;
@@ -18710,12 +18854,42 @@ dialog::backdrop {
   height: 18px;
   margin: 0;
 }
+.mark-all {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--band);
+}
+.follow .mark-all {
+  margin: 0 0 var(--gap);
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.mark-all button.finished:disabled {
+  color: var(--good);
+  border-color: transparent;
+  background: var(--good-band);
+  opacity: 1;
+}
+.mark-all button.failed:disabled {
+  color: var(--bad);
+  border-color: transparent;
+  background: var(--bad-band);
+  opacity: 1;
+}
 .undo {
   justify-content: flex-end;
 }
-.quick .undo {
-  padding: 4px 16px;
+.quick .extras {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px;
   border-top: 1px solid var(--line);
+}
+.quick .extras:empty {
+  display: none;
 }
 .with-tick {
   display: flex;

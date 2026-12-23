@@ -86,7 +86,7 @@ const comeBack = (home) => ({
     table(
       ['What to enter', 'Where'],
       [
-        ['The result of each step, or of a whole part', { text: 'Quick finish', href: `${home}#record` }],
+        ['The result of each step, or of a whole part', { text: 'Mark all done', href: `${home}#record` }],
         ['What went wrong: write it in the comment of the step', { text: 'Overview', href: home }],
         ['Screenshots as evidence', { text: 'Overview', href: home }],
         ['Sign-offs and the final result', { text: 'Updates, sign-off, closing', href: `${home}?part=signoff` }],
