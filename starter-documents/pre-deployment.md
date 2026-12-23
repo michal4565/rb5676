@@ -30,10 +30,10 @@ Starter text. Upload your own Word document with the same name to replace it. It
 - Meta: v1 | Last tested: not tested | CHG tag: pre-test
 - Do: For each service, check that the last good build in this runbook can still be selected in the Harness release pipeline.
 - Expected: The earlier build is available.
-- If not: Stop. Agree a rollback with the backout owner.
+- If not: Stop. Agree a rollback with the main deployer.
 
 ### STEP PRE-05 — Go or no-go
 - Meta: v1 | Last tested: not tested | CHG tag: pre-test
-- Do: Check that the developer and QA have tested UAT. Then agree with `<BACKOUT_OWNER>` and the developers that the deployment can start.
+- Do: Check that the developer and QA have tested UAT. Then agree with `<DEPLOYER>` and the developers that the deployment can start.
 - Expected: UAT is signed off, and everyone says go.
 - If not: No-go. Write the reason.

@@ -11,7 +11,6 @@ export function gapsOf(rb, { settings, catalog, last }) {
   if (!r.changeNumber) add('stop', 'No change number (CHG). PROD and COB cannot start without it.', 'header');
   if (!r.deployer) add('stop', 'Nobody is named as the main deployer.', 'header');
   if (!r.secondDeployer) add('warn', 'Nobody is named as the secondary deployer.', 'header');
-  if (!r.backoutOwner) add('stop', 'Nobody is named as the backout owner, who decides on a rollback.', 'header');
   if (!r.dates?.prod) add('warn', 'No PROD release date.', 'header');
   if (!r.windowStart || !r.windowEnd) add('warn', 'The change window start and end are not set.', 'header');
   if (r.downtime) add('warn', 'This release needs downtime. Tell the users and get the window agreed.', 'header');
@@ -25,7 +24,7 @@ export function gapsOf(rb, { settings, catalog, last }) {
   for (const t of r.targets) {
     const c = catalog.find((x) => x.id === t.id);
     if (!t.build) add('warn', `${t.name}: no build number yet.`, 'targets');
-    if (!last(t.id, 'PROD'))
+    if (!last(t.id, 'PROD')?.build)
       add(
         'warn',
         `${t.name}: no earlier successful PROD build is recorded, so the rollback build is unknown.`,

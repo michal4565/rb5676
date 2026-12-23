@@ -27,6 +27,13 @@ const NAVY = '12305C';
 const BAND = 'F3F6FA';
 const LINK = { color: '0F5CC0', underline: {} };
 const MONO = { font: 'Consolas', size: 19 };
+const LABEL = { font: 'Bahnschrift', size: 18, color: '52607A' }; // smaller and quieter than the text of the step
+const RESULT = {
+  good: { ink: '1D6B35', band: 'E6F5EA' },
+  bad: { ink: 'B3201A', band: 'FDEEED' },
+  warn: { ink: '8A4B00', band: 'FFF6E6' },
+  open: { ink: '52607A', band: BAND },
+};
 const LINE = { style: BorderStyle.SINGLE, size: 4, color: 'D9E0EA' };
 const NONE = { style: BorderStyle.NONE, size: 0, color: 'auto' };
 const allSides = (line) => ({ top: line, bottom: line, left: line, right: line });
@@ -41,12 +48,15 @@ const link = (href, children) =>
     ? new InternalHyperlink({ anchor: href.slice(1), children })
     : new ExternalHyperlink({ link: href, children });
 const para = (children, rest = {}) => new Paragraph({ children, spacing: { after: 80 }, ...rest });
-const cellRuns = (value, style) =>
-  value?.href ? [link(value.href, runs(value.text, { ...style, ...LINK }))] : runs(value, style);
+const cellRuns = (value, style) => {
+  if (Array.isArray(value)) return value.flatMap((v, i) => [...(i ? runs(', ', style) : []), ...cellRuns(v, style)]);
+  return value?.href ? [link(value.href, runs(value.text, { ...style, ...LINK }))] : runs(value, style);
+};
 /** A heading that links can jump to. */
-const title = (text, level, id) =>
+const title = (text, level, id, pageBreakBefore = false) =>
   new Paragraph({
     heading: level,
+    pageBreakBefore,
     keepNext: true,
     spacing: { before: 260, after: 100 },
     children: id ? [new Bookmark({ id, children: runs(text) })] : runs(text),
@@ -196,10 +206,10 @@ const BLOCKS = new Set('p div h1 h2 h3 h4 h5 h6 ul ol li pre table thead tbody t
 
 /** One step: the title, then one row for each part, with its label on the left. */
 function step(s, pictures) {
-  const row = (label, children, isLast) =>
+  const row = (label, children, isLast, color) =>
     new TableRow({
       children: [
-        [LABEL_WIDTH, para(runs(label, { bold: true, color: '52607A' }), { keepNext: !isLast })],
+        [LABEL_WIDTH, para(runs(label, LABEL), { keepNext: !isLast })],
         [PAGE_WIDTH - LABEL_WIDTH, ...children],
       ].map(
         ([width, ...content], i) =>
@@ -207,7 +217,7 @@ function step(s, pictures) {
             width: { size: width, type: WidthType.DXA },
             margins: { top: 30, bottom: 30, left: i ? 100 : 0, right: 60 },
             borders: allSides(NONE),
-            shading: label === 'Before you start' && i ? fill('FFF6E6') : undefined,
+            shading: color && i ? fill(color) : undefined,
             children: content,
           }),
       ),
@@ -216,9 +226,14 @@ function step(s, pictures) {
   const rows = s.parts.map(([label, html], i) => {
     const isLast = i === s.parts.length - 1 && !s.result;
     const content = fromHtml(html, pictures, !isLast);
-    return row(label, content.length ? content : [para([])], isLast);
+    return row(label, content.length ? content : [para([])], isLast, label === 'Before you start' && 'FFF6E6');
   });
-  if (s.result) rows.push(row('Result', [para(runs(s.result))], true));
+  if (s.result) {
+    const { ink, band } = RESULT[s.result.kind];
+    const text = [para(runs(s.result.text, { bold: true, color: ink }))];
+    if (s.result.comment) text.push(para(runs(s.result.comment)));
+    rows.push(row('Result', text, true, band));
+  }
   return [
     title(`${s.number}  ${s.title}`, HeadingLevel.HEADING_3, s.id),
     ...(rows.length ? [grid([LABEL_WIDTH, PAGE_WIDTH - LABEL_WIDTH], rows, NONE)] : []),
@@ -234,7 +249,7 @@ function block(b, pictures) {
 }
 
 const section = (s, pictures) => [
-  title(`${s.number}. ${s.title}`, HeadingLevel.HEADING_1, s.id),
+  title(`${s.number}. ${s.title}`, HeadingLevel.HEADING_1, s.id, s.number === 1), // page 1 is for the contents
   ...(s.about ? [para(runs(s.about, { color: '52607A' }))] : []),
   ...s.blocks.flatMap((b) => block(b, pictures)),
   para([link('#top', runs('Back to top', LINK))], { spacing: { before: 160, after: 240 } }),
@@ -251,13 +266,24 @@ export async function toWord(outline, pictures) {
       }),
   );
   const contents = outline.groups.flatMap((g) => [
-    para(runs(g.label, { bold: true, color: '52607A' }), { keepNext: true, spacing: { before: 140, after: 40 } }),
-    ...g.sections.map((s) =>
+    para(runs(g.label, { bold: true, color: '52607A' }), { keepNext: true, spacing: { before: 90, after: 20 } }),
+    ...g.sections.flatMap((s) => [
       para([link(`#${s.id}`, runs(`${s.number}. ${s.title}`, LINK))], {
         indent: { left: 280 },
-        spacing: { after: 30 },
+        spacing: { after: 6 },
       }),
-    ),
+      // Is this change needed, and where are its steps.
+      ...(s.changes || []).map(([label, answer, where]) =>
+        para(
+          [
+            ...runs(`${label}: `),
+            ...runs(answer, { bold: true }),
+            ...(where.length ? [...runs(', go to '), ...cellRuns(where)] : []),
+          ],
+          { indent: { left: 560 }, spacing: { after: 6 } },
+        ),
+      ),
+    ]),
   ]);
   const children = [
     para(runs(`Deployment runbook ${outline.number}`, { color: '52607A' })),

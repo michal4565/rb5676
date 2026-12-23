@@ -46,5 +46,5 @@ Starter text. Upload your own Word document with the same name to replace it. Wr
 - Where: Terminal, cluster of the environment
 - Do: Run `oc get configmap -n <NAMESPACE> | grep <CONFIGMAP_NAME>` to find the full name. Then run `oc get configmap <CONFIGMAP_FULL_NAME> -n <NAMESPACE> -o yaml` and find `<NAME>`.
 - Expected: The value is right for this environment. A new pod has started, and the feature works in the UI.
-- If not: Stop. Tell the backout owner.
+- If not: Stop. Tell the main deployer.
 - Evidence: Screenshot of that line.

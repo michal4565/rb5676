@@ -56,6 +56,11 @@ JIRA_PAT=
 CONF_BASE=
 CONF_PAT=
 
+# --- Links in the steps. With an address here, the name in a step opens that site. Leave out what you do not use.
+RUNBOOK_LIGHTSPEED_URL=
+RUNBOOK_HARNESS_URL=
+RUNBOOK_SERVICENOW_URL=
+
 # --- Postgres. Leave it out to use local files only.
 # DATABASE_URL=postgresql://runbook:PASSWORD@localhost:5432/runbook
 
@@ -136,7 +141,7 @@ A saved runbook holds a copy of its steps, so a later change to a document does 
 | `server/routes/` | The addresses the browser calls, one file for each subject |
 | `server/documents/` | Word file to steps |
 | `server/sources/` | Reading Jira and Confluence |
-| `server/runbook/` | Making, checking, showing and exporting a runbook. `outline.js` decides the content and order of the finished file; `export-word.js` and `export-html.js` only draw it |
+| `server/runbook/` | Making, checking, showing and exporting a runbook. `outline.js` decides the content and order of the finished file; `export-word.js` and `export-html.js` only draw it. `finish.js` is Quick finish and its undo, `links.js` makes tickets and tools clickable, `refresh.js` takes over changed Word documents |
 | `server/store/` | Saving: memory, local files, Postgres |
 | `server/catalog.js` | The first list of services, and the default settings |
 | `server/activity.js` | The record of who used the app and what they did, for the Usage page |
@@ -223,7 +228,7 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 
 1. **Sign-in**: fill in the LDAP lines in `.env`. See [docs/LDAP-LOGIN.md](docs/LDAP-LOGIN.md).
 2. **Procedures**: upload your Word files. See [docs/WORD-DOCUMENTS.md](docs/WORD-DOCUMENTS.md).
-3. **Settings**: enter the namespace, the backout owner and the missing service details.
+3. **Settings**: enter the namespace and the missing service details.
 4. **Deployment history**: add the build that runs in PROD today for each service. Without it, a runbook cannot name the build to roll back to.
 5. **Jira and Confluence**: add the addresses and tokens to `.env`, restart, then choose **Test the connections** under Settings.
 
@@ -239,6 +244,17 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 4. Work through the steps. Record each deployment in the table on the Overview.
 5. Developers and platform engineers add updates. Then sign off and close it.
 
+## Finish with few clicks
+
+The top of every runbook has **Quick finish**, with one line for each stage: checks, DEV, UAT, go or no-go, PROD, COB, and the checks after the deployment.
+
+- **All done** or **All successful** finishes the whole stage. It marks the steps and records the result of each service.
+- Open a stage to finish one service, or tick several and choose **Finish selected**. **Finish everything** does all stages.
+- Inside a part, tick some steps, or choose **Mark all done**. You can still go through the steps one by one.
+- **Undo** takes the last click back.
+
+A failed step or deployment is never changed by these buttons. PROD and COB ask for the change number once. Sign-offs stay with each person.
+
 ## The Dashboard
 
 **Dashboard** shows the PROD deployments of the last 6, 12 or 24 months: every service month by month in 3D (drag to turn it, or choose **Table**), releases in each month, the most deployed services, and the next releases. There is nothing to fill in. It uses the results recorded in the runbooks and in **Deployment history**.
@@ -248,10 +264,14 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 Open a runbook and choose **Download Word**, **Save as PDF** or **Download HTML**. All three have the same content:
 
 1. Change number, type of deployment, builds, main and secondary deployer, dates.
-2. Contents. Every line is a link, and every section ends with **Back to top**.
+2. Contents. It says yes or no for Vault, configuration and database, with a link to the steps. Every line is a link, and every section ends with **Back to top**.
 3. What is being deployed, and whether Vault, configuration or the database changes.
 4. The steps in order: before the window, during it, testing after it, and rollback.
 5. Sign-offs, and at the very end every Jira ticket with its link.
+
+Every finished step shows its result, who signed it off and when, in the time zone of the runbook. Choose the **Time zone** under Release details. A new runbook starts with the zone of your computer.
+
+Jira tickets are links when `JIRA_BASE` is set. Lightspeed, Harness and ServiceNow are links when `RUNBOOK_LIGHTSPEED_URL`, `RUNBOOK_HARNESS_URL` and `RUNBOOK_SERVICENOW_URL` are set in `.env`.
 
 **Save as PDF** opens the print window of the browser: choose "Save as PDF" as the printer. The names of your Word procedures and the list of missing things are only in the app, not in the file.
 
@@ -471,9 +491,19 @@ Under the table, **Problems in your documents** lists what is wrong and how to f
 2. Next to the problem, choose **Upload the fixed file**.
 3. The check runs by itself. A fixed problem leaves the list, and a green box names it.
 
-The app reads the copy you uploaded, not the file on your computer, so changing the file alone changes nothing here. **Check again** repeats the check. It also reads new files from the documents folder, if you use one.
+## Change a document: text and pictures
 
-A runbook that was already built shows **Newer procedures are available**. Choose **Use the new text** there. Finished steps stay finished.
+**Automatic:** keep your Word files in the `documents` folder of the app (or the folder in `RUNBOOK_DOCS_DIR`). Open a file there, change the text, add or remove pictures, and save. The app reads it again within a few seconds.
+
+**By hand:** upload the changed file on the Procedures page. A file that was uploaded from another folder is a copy, so changing the original alone changes nothing here.
+
+What happens to your runbooks:
+
+- **Preparing:** the runbook takes over the new text and pictures by itself.
+- **Deploying or waiting for updates:** it shows **Newer procedures are available**, and changes only when you choose **Use the new text**. The steps never change in the middle of a deployment.
+- **Closed:** it stays as it was.
+
+Finished steps stay finished.
 
 ## File names that are recognized
 
@@ -515,14 +545,14 @@ Also fine: lines that start with `[1]`, `[2]`, `[3]`. If a file has neither, eve
 - In a deployment document, the steps before the first title with "PROD" go before the change window.
 - `CHG tag: post-check` puts a config step after the deployment.
 - "after success only" in a title puts a step at the very end.
-- These names are filled in for each release: `<NAMESPACE>` `<CHG_NUMBER>` `<RFP_ID>` `<RELEASE_BRANCH>` `<SERVICE_NAME>` `<SERVICE_REPO>` `<DEPLOYMENT_NAME>` `<CONFIGMAP_NAME>` `<VAULT_PATH>` `<BUILD_NUMBER>` `<PREVIOUS_BUILD>` `<DEPLOYER>` `<SECONDARY_DEPLOYER>` `<BACKOUT_OWNER>`
+- These names are filled in for each release: `<NAMESPACE>` `<CHG_NUMBER>` `<RFP_ID>` `<RELEASE_BRANCH>` `<SERVICE_NAME>` `<SERVICE_REPO>` `<DEPLOYMENT_NAME>` `<CONFIGMAP_NAME>` `<VAULT_PATH>` `<BUILD_NUMBER>` `<PREVIOUS_BUILD>` `<DEPLOYER>` `<SECONDARY_DEPLOYER>`
 
 An old `.doc` file has to be saved as `.docx` in Word first.
 
 /documents/README.md
-Put your Word documents (.docx) in this folder to load them when the app starts. Only changed files are read again.
+Keep your Word documents (.docx) in this folder. The app reads them when it starts, and again a few seconds after you save a change in Word.
 
-The easier way is the Procedures page in the app. See docs/WORD-DOCUMENTS.md.
+You can also upload them on the Procedures page in the app. See docs/WORD-DOCUMENTS.md.
 
 /package-lock.json
 {
@@ -3687,6 +3717,8 @@ import path from 'node:path';
 import express from 'express';
 import { ROOT } from './config.js';
 import { DEFAULT_CATALOG, DEFAULT_SETTINGS } from './catalog.js';
+import { watchDocumentsFolder } from './documents/folder.js';
+import { refreshPrepared } from './runbook/refresh.js';
 import { addAuth } from './auth/routes.js';
 import { RunbookView } from './runbook/view.js';
 import { addSettingsRoutes } from './routes/settings.js';
@@ -3734,6 +3766,10 @@ export async function createApp({ store, config }) {
     catalog: () => store.get('app', 'catalog')?.items || DEFAULT_CATALOG,
   };
   shared.view = new RunbookView(shared);
+  // After a document changed. The runbooks that are still being prepared then follow.
+  shared.documentsChanged = () => refreshPrepared(shared);
+  await shared.documentsChanged();
+  watchDocumentsFolder(store, config, shared.documentsChanged);
 
   shared.people = await addAuth(api, shared); // everything below needs a sign-in
   api.use(readBody);
@@ -4437,7 +4473,6 @@ export const DEFAULT_CATALOG = [
 export const DEFAULT_SETTINGS = {
   namespace: '',
   processOwner: '',
-  backoutOwner: '',
   environments: ['DEV', 'UAT', 'PROD', 'COB'],
   signoffs: ['Developer', 'QA', 'Platform engineer', 'Release owner'],
   deployOrder: 'services-first',
@@ -4509,6 +4544,8 @@ const url = (value) =>
     .trim()
     .replace(/\/(rest|browse|display|spaces|pages|x)(\/.*)?$/i, '')
     .replace(/\/+$/, '');
+/** A full address that a person can open. Anything else is left out. */
+const link = (value) => (/^https?:\/\/\S+$/i.test((value || '').trim()) ? value.trim() : '');
 const list = (value) =>
   String(value || '')
     .split(',')
@@ -4576,11 +4613,18 @@ export function loadConfig(env = process.env) {
     host: env.HOST || '127.0.0.1',
     dataDir: absolute(env.RUNBOOK_DATA_DIR || 'data'),
     docsDir: absolute(env.RUNBOOK_DOCS_DIR || 'documents'),
+    docsEvery: 5000, // milliseconds between two looks at that folder
     starterDir: absolute('starter-documents'),
     databaseUrl: env.DATABASE_URL || '',
     caFile: env.RUNBOOK_CA_FILE || '', // the company certificate, for Jira, Confluence and the directory
     emailDomain: env.RUNBOOK_EMAIL_DOMAIN || '', // for the Jira e-mail first.last@domain
     auth: readAuth(env),
+    // The sites that the steps name. A name with an address becomes a link.
+    tools: [
+      { pattern: '\\blight ?speed\\b', url: link(env.RUNBOOK_LIGHTSPEED_URL) },
+      { pattern: '\\bharness\\b', url: link(env.RUNBOOK_HARNESS_URL) },
+      { pattern: '\\bservicenow\\b', url: link(env.RUNBOOK_SERVICENOW_URL) },
+    ].filter((t) => t.url),
     jira: {
       base: url(env.JIRA_BASE),
       email: env.JIRA_EMAIL || '',
@@ -4670,6 +4714,79 @@ export function checkDocs(docs) {
       });
   }
   return out.map((p) => ({ ...p, docs: p.docs.map(({ id, name }) => ({ id, name })) }));
+}
+
+/server/documents/folder.js
+// Reads the Word files in the documents folder, and reads a file again soon after it is saved in Word.
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { importDocument } from './import.js';
+import { ROLES } from './roles.js';
+
+const IN_USE = ['EBUSY', 'EPERM', 'EACCES']; // Word is still writing the file
+
+export async function filesIn(dir) {
+  const files = await fs.readdir(dir).catch(() => []);
+  // Word keeps a hidden "~$name.docx" file next to a document that is open.
+  return files.filter((f) => /\.(docx|md|html?)$/i.test(f) && !/^~\$|^readme/i.test(f)).sort();
+}
+
+/**
+ * Reads the files that changed since they were last read here, and returns how many became a new version.
+ * What was read is remembered, so an old file in the folder never replaces a newer one that was uploaded.
+ */
+export async function loadDocumentsFolder(store, config) {
+  let changed = 0;
+  for (const file of await filesIn(config.docsDir)) {
+    try {
+      const buffer = await fs.readFile(path.join(config.docsDir, file));
+      const sha = crypto.createHash('sha256').update(buffer).digest('hex');
+      const seen = store.get('app', 'documents-folder')?.files || {};
+      if (seen[file] === sha) continue;
+      const { doc, unchanged } = await importDocument(store, { name: file, buffer, by: 'documents folder' });
+      await store.put('app', 'documents-folder', { files: { ...seen, [file]: sha } });
+      if (unchanged) continue;
+      changed++;
+      console.log(`Loaded ${file} as "${ROLES[doc.role]}", ${doc.steps.length} steps.`);
+    } catch (e) {
+      if (!IN_USE.includes(e.code)) console.error(`Could not load ${file}: ${e.message}`);
+    }
+  }
+  return changed;
+}
+
+/** Looks at the folder every few seconds. onChange runs after a document got a new version. */
+export function watchDocumentsFolder(store, config, onChange) {
+  let before = '';
+  let looking = Promise.resolve();
+  const look = async () => {
+    const files = await filesIn(config.docsDir);
+    const stamps = await Promise.all(
+      files.map(async (f) => {
+        const file = path.join(config.docsDir, f);
+        const { mtimeMs, size } = await fs.stat(file).catch(() => ({}));
+        // A file that Word still holds is tried again the next time.
+        const free = await fs.open(file).then(
+          (handle) => handle.close().then(() => true),
+          () => false,
+        );
+        return `${f} ${mtimeMs} ${size} ${free}`;
+      }),
+    );
+    const now = stamps.join('\n');
+    if (now === before) return;
+    before = now;
+    if (await loadDocumentsFolder(store, config)) await onChange();
+  };
+  const timer = setInterval(() => {
+    looking = looking.then(look).catch((e) => console.error(`The documents folder could not be read: ${e.message}`));
+  }, config.docsEvery);
+  timer.unref();
+  store.beforeClose(async () => {
+    clearInterval(timer);
+    await looking;
+  });
 }
 
 /server/documents/import.js
@@ -5039,6 +5156,8 @@ export const fail = (status, message) => {
 /** A trimmed string, never longer than max. Anything that is not a string becomes ''. */
 export const str = (value, max = 4000) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 export const list = (value) => (Array.isArray(value) ? value : []);
+/** Adds a line to the activity record of a runbook. */
+export const log = (rb, by, text) => rb.log.push({ at: now(), by, text });
 export const now = () => new Date().toISOString();
 export const oneOf = (value, allowed, what) =>
   allowed.includes(value) ? value : fail(400, `Unknown ${what}: ${str(value, 40)}`);
@@ -5068,6 +5187,7 @@ export const DEPLOY_STATUS = {
   failed: 'Failed',
   'rolled-back': 'Rolled back',
 };
+export const NOT_DEPLOYED = { build: '', status: 'none', by: '', at: '', note: '' };
 export const RUNBOOK_STATUS = {
   preparing: 'Preparing',
   deploying: 'Deploying',
@@ -5336,6 +5456,9 @@ export function redactDeep(value) {
 // recorded PROD deployments, so the page grows by itself with every release.
 import { GOOD, now } from '../helpers.js';
 
+/** The month of a deployment, in the time zone of its runbook. */
+const monthOf = (h) => (h.day || h.at).slice(0, 7);
+
 /** The last months, oldest first, such as ['2026-11', '2026-12']. */
 export function lastMonths(count, today = now()) {
   const [year, month] = today.split('-').map(Number);
@@ -5346,13 +5469,13 @@ export function lastMonths(count, today = now()) {
 
 /** history: what view.history() returns. One release is one change number, or one runbook without a change number. */
 export function dashboardOf(history, months) {
-  const inPeriod = history.filter((h) => h.env === 'PROD' && months.includes(h.at.slice(0, 7)));
+  const inPeriod = history.filter((h) => h.env === 'PROD' && months.includes(monthOf(h)));
   const noResults = () => months.map(() => ({ good: 0, bad: 0 }));
   const services = new Map();
   const releases = new Map();
   for (const h of inPeriod) {
     const kind = GOOD.includes(h.status) ? 'good' : 'bad';
-    const month = months.indexOf(h.at.slice(0, 7));
+    const month = months.indexOf(monthOf(h));
     if (!services.has(h.targetId))
       services.set(h.targetId, { id: h.targetId, name: h.name, good: 0, bad: 0, months: noResults() });
     const service = services.get(h.targetId);
@@ -5385,9 +5508,11 @@ export function addDashboardRoutes(api, { store, view }) {
     const today = now().slice(0, 10);
     const open = store.list('runbooks').filter((rb) => rb.status !== 'closed');
     const history = view.history();
-    const first = history.findLast((h) => h.env === 'PROD')?.at.slice(0, 7) || today;
+    const first = history.findLast((h) => h.env === 'PROD');
     // No empty months before the first deployment, but always at least half a year.
-    const months = lastMonths(count).filter((month, i, all) => month >= first || i >= all.length - 6);
+    const months = lastMonths(count).filter(
+      (month, i, all) => (first && month >= monthOf(first)) || i >= all.length - 6,
+    );
     res.json({
       ...dashboardOf(history, months),
       open: open.length,
@@ -5407,7 +5532,7 @@ import { fail, now, oneOf } from '../helpers.js';
 import { checkDocs } from '../documents/checks.js';
 import { importDocument } from '../documents/import.js';
 import { ROLES } from '../documents/roles.js';
-import { loadDocumentsFolder } from '../seed.js';
+import { loadDocumentsFolder } from '../documents/folder.js';
 import { who } from '../auth/routes.js';
 
 const MB = 1024 * 1024;
@@ -5420,7 +5545,7 @@ const brief = ({ html, steps, notes, ...d }) => ({
   pictures: (html.match(/<img /g) || []).length,
 });
 
-export function addDocumentRoutes(api, { store, config, activity }) {
+export function addDocumentRoutes(api, { store, config, activity, documentsChanged }) {
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 40 * MB, files: 20 } });
 
   const overview = () => {
@@ -5433,6 +5558,7 @@ export function addDocumentRoutes(api, { store, config, activity }) {
   api.post('/documents/check', async (req, res) => {
     who(req);
     await loadDocumentsFolder(store, config);
+    await documentsChanged();
     res.json(overview());
   });
 
@@ -5479,6 +5605,7 @@ export function addDocumentRoutes(api, { store, config, activity }) {
         });
       }
     }
+    await documentsChanged();
     res.json(results);
   });
 
@@ -5491,6 +5618,7 @@ export function addDocumentRoutes(api, { store, config, activity }) {
     });
     const what = archived ? `Stopped using ${doc.name}` : `${doc.name} is now used for ${ROLES[doc.role]}`;
     activity.record(req.user, 'procedure', what, `/documents/${doc.id}`);
+    await documentsChanged();
     res.json(brief(doc));
   });
 
@@ -5688,6 +5816,7 @@ import multer from 'multer';
 import {
   DEPLOY_STATUS,
   ENVS,
+  NOT_DEPLOYED,
   GOOD,
   OUTCOME,
   RUNBOOK_STATUS,
@@ -5697,22 +5826,24 @@ import {
   dateOrEmpty,
   dateTimeOrEmpty,
   fail,
+  log,
   now,
   oneOf,
   str,
 } from '../helpers.js';
 import { who } from '../auth/routes.js';
+import { timeZoneOrEmpty } from '../time.js';
 import { redact } from '../redact.js';
 import { cleanRelease } from '../runbook/release.js';
 import { generate } from '../runbook/generate.js';
+import { finishMany, undoFinish } from '../runbook/finish.js';
+import { rebuild } from '../runbook/refresh.js';
 import { countedSteps } from '../runbook/view.js';
 import { outlineOf } from '../runbook/outline.js';
 import { toHtmlFile } from '../runbook/export-html.js';
 import { toWord } from '../runbook/export-word.js';
 
-const NOT_DEPLOYED = { build: '', status: 'none', by: '', at: '', note: '' };
 const safe = (value, max) => redact(str(value, max)).text;
-const log = (rb, by, text) => rb.log.push({ at: now(), by, text });
 
 /** One row for each service, one cell for each environment. Results already recorded are kept. */
 const matrixFor = (targets, old = {}) =>
@@ -5828,9 +5959,8 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
         if (removed && Object.values(rb.matrix[t.id] || {}).some((d) => d.status !== 'none'))
           fail(409, `${t.name} already has a deployment recorded, so it cannot be removed.`);
       }
-      Object.assign(rb, generate({ draft: release, docs: store.list('documents'), catalog: catalog(), previous: rb }));
+      rebuild(rb, release, { store, catalog });
       rb.matrix = matrixFor(release.targets, rb.matrix);
-      rb.release = release;
       log(rb, by, 'Updated the release details and rebuilt the steps from the current documents');
     }),
   );
@@ -5848,8 +5978,9 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
       if ('changeNumber' in body) set(r, 'changeNumber', changeNumber(body.changeNumber), 'Change number');
       if ('deployer' in body) set(r, 'deployer', safe(body.deployer, 120), 'Main deployer');
       if ('secondDeployer' in body) set(r, 'secondDeployer', safe(body.secondDeployer, 120), 'Secondary deployer');
-      if ('backoutOwner' in body) set(r, 'backoutOwner', safe(body.backoutOwner, 120), 'Backout owner');
       if ('prod' in body) set(r.dates, 'prod', dateOrEmpty(body.prod), 'PROD date');
+      if ('timeZone' in body)
+        set(r, 'timeZone', timeZoneOrEmpty(body.timeZone) || fail(400, 'Choose a time zone.'), 'Time zone');
       if ('windowStart' in body) set(r, 'windowStart', dateTimeOrEmpty(body.windowStart), 'Window start');
       if ('windowEnd' in body) set(r, 'windowEnd', dateTimeOrEmpty(body.windowEnd), 'Window end');
       if (r.windowStart && r.windowEnd && r.windowStart >= r.windowEnd)
@@ -5914,12 +6045,25 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
       const note = safe(body.note, 1000);
       if (isProduction && !rb.release.changeNumber)
         fail(409, `Enter the change number (CHG) before you record a ${env} deployment.`);
-      if (!build) fail(400, 'Enter the build number.');
       if (['failed', 'rolled-back', 'issues'].includes(status) && !note) fail(400, 'Write what happened.');
       rb.matrix[targetId][env] = { build, status, note, by, at: now() };
       if (isProduction && rb.status === 'preparing') rb.status = 'deploying';
-      log(rb, by, `${target.name} in ${env}: ${DEPLOY_STATUS[status]}, build ${build}${note ? `. ${note}` : ''}`);
+      log(
+        rb,
+        by,
+        `${target.name} in ${env}: ${DEPLOY_STATUS[status]}${build ? `, build ${build}` : ''}${note ? `. ${note}` : ''}`,
+      );
     }),
+  );
+
+  // ---- Many at once: whole phases, chosen steps, and "successful" for services in an environment
+  api.post(
+    '/runbooks/:id/finish',
+    change((rb, body, by) => finishMany(rb, body, by)),
+  );
+  api.post(
+    '/runbooks/:id/finish/undo',
+    change((rb, body, by) => undoFinish(rb, by)),
   );
 
   // ---- Updates from the team, sign-off, closing
@@ -6081,7 +6225,7 @@ export function addSettingsRoutes(api, { store, config, settings, catalog, activ
     who(req);
     const b = req.body;
     const s = settings();
-    for (const key of ['namespace', 'processOwner', 'backoutOwner']) if (key in b) s[key] = clean(b[key], 200);
+    for (const key of ['namespace', 'processOwner']) if (key in b) s[key] = clean(b[key], 200);
     if (s.namespace && !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(s.namespace))
       fail(400, 'A namespace may only have small letters, numbers and "-".');
     if (b.deployOrder) s.deployOrder = oneOf(b.deployOrder, ['services-first', 'rhdh-first'], 'order');
@@ -6488,7 +6632,6 @@ export function buildDraft({ jira, conf, catalog, settings }) {
     validation: rfp.validation,
     deployer: fact(/^(?!.*(second|backup)).*(deploy(ment)? owner|deployer)/i),
     secondDeployer: fact(/(second|backup).*deploy/i),
-    backoutOwner: settings.backoutOwner,
     processOwner: settings.processOwner,
     windowStart: '',
     windowEnd: '',
@@ -6541,6 +6684,7 @@ a { color: var(--link); text-underline-offset: 2px; }
 .group { break-inside: avoid; }
 .contents ul { list-style: none; padding: 0; }
 .contents li { margin-top: 4px; }
+.contents .changes { padding-left: 20px; font-size: 15px; }
 section { margin-top: 32px; padding-top: 24px; border-top: 2px solid var(--navy); }
 section > * + * { margin-top: 12px; }
 table { width: 100%; border-collapse: collapse; font-size: 15px; }
@@ -6549,7 +6693,11 @@ th { background: var(--band); font-weight: 600; overflow-wrap: normal; }
 .step { padding-top: 16px; }
 .step + .step { border-top: 1px solid var(--line); }
 .step dl { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px 16px; margin-top: 8px; }
-.step dt { font-weight: 600; color: var(--quiet); }
+.step dt { padding-top: 3px; font: 13px/1.5 Bahnschrift, 'Segoe UI', Arial, sans-serif; color: var(--quiet); }
+.step .result { justify-self: start; padding: 4px 12px; border-left: 4px solid var(--quiet); border-radius: 4px; background: var(--band); }
+.step .good { border-color: #1d6b35; background: #e6f5ea; color: #1d6b35; }
+.step .bad { border-color: #b3201a; background: #fdeeed; color: #b3201a; }
+.step .result.warn { border-color: var(--warn); background: var(--warn-band); color: var(--warn); }
 .step dd { overflow-wrap: anywhere; }
 .step dd > * + * { margin-top: 8px; }
 .step .before { padding: 8px 12px; background: var(--warn-band); border-radius: 6px; }
@@ -6571,15 +6719,28 @@ figure { margin: 12px 0 0; }
   h2, h3, h4 { break-after: avoid; }
   .step, .contents, tr, img, pre { break-inside: avoid; }
   .top { break-before: avoid; }
-  .facts th, .facts td { padding: 5px 10px; }
+  .contents + section { break-before: page; border-top: 0; margin-top: 0; }
+  .facts { margin-top: 14px; }
+  .facts th, .facts td { padding: 4px 10px; }
+  .contents { margin-top: 18px; padding: 12px 18px 14px; font-size: 9.5pt; }
+  .contents h3 { padding-top: 9px; font-size: 9.5pt; }
+  .contents li { margin-top: 2px; }
+  .contents .changes { font-size: 9pt; }
   * { print-color-adjust: exact; }
 }
 `;
 
-const cell = (value) =>
-  value?.href
+const cell = (value) => {
+  if (Array.isArray(value)) return value.map(cell).join(', ');
+  return value?.href
     ? `<a href="${esc(value.href)}"${value.href.startsWith('#') ? '' : ' target="_blank" rel="noopener noreferrer"'}>${esc(value.text)}</a>`
     : esc(value);
+};
+/** In the contents: is this change needed, and where are its steps. */
+const changeList = (changes) =>
+  changes
+    ? `<ul class="changes">${changes.map(([label, answer, where]) => `<li>${esc(label)}: <b>${answer}</b>${where.length ? `, go to ${cell(where)}` : ''}</li>`).join('')}</ul>`
+    : '';
 const row = (tag, cells) => `<tr>${cells.map((c) => `<${tag}>${cell(c)}</${tag}>`).join('')}</tr>`;
 
 /** pictures: Map of id -> { data, type }. forPrint adds the script that opens the print window. */
@@ -6600,7 +6761,7 @@ ${s.parts.length || s.result ? '<dl>' : ''}${s.parts
     })
     .join(
       '\n',
-    )}${s.result ? `<dt>Result</dt><dd>${esc(s.result)}</dd>` : ''}${s.parts.length || s.result ? '</dl>' : ''}
+    )}${s.result ? `<dt>Result</dt><dd class="result ${s.result.kind}"><b>${esc(s.result.text)}</b>${s.result.comment ? `<br>${esc(s.result.comment)}` : ''}</dd>` : ''}${s.parts.length || s.result ? '</dl>' : ''}
 ${s.pictures.map((p) => `<figure>${image(p.id, p.caption)}<figcaption class="quiet">${esc(p.caption)}</figcaption></figure>`).join('')}
 </div>`;
 
@@ -6633,7 +6794,7 @@ ${outline.overview ? `<p class="overview">${esc(outline.overview)}</p>` : ''}
 ${outline.groups
   .map(
     (g) => `<div class="group"><h3>${esc(g.label)}</h3>
-<ul>${g.sections.map((s) => `<li><a href="#${s.id}">${s.number}. ${esc(s.title)}</a></li>`).join('\n')}</ul></div>`,
+<ul>${g.sections.map((s) => `<li><a href="#${s.id}">${s.number}. ${esc(s.title)}</a>${changeList(s.changes)}</li>`).join('\n')}</ul></div>`,
   )
   .join('\n')}
 </div>
@@ -6685,6 +6846,13 @@ const NAVY = '12305C';
 const BAND = 'F3F6FA';
 const LINK = { color: '0F5CC0', underline: {} };
 const MONO = { font: 'Consolas', size: 19 };
+const LABEL = { font: 'Bahnschrift', size: 18, color: '52607A' }; // smaller and quieter than the text of the step
+const RESULT = {
+  good: { ink: '1D6B35', band: 'E6F5EA' },
+  bad: { ink: 'B3201A', band: 'FDEEED' },
+  warn: { ink: '8A4B00', band: 'FFF6E6' },
+  open: { ink: '52607A', band: BAND },
+};
 const LINE = { style: BorderStyle.SINGLE, size: 4, color: 'D9E0EA' };
 const NONE = { style: BorderStyle.NONE, size: 0, color: 'auto' };
 const allSides = (line) => ({ top: line, bottom: line, left: line, right: line });
@@ -6699,12 +6867,15 @@ const link = (href, children) =>
     ? new InternalHyperlink({ anchor: href.slice(1), children })
     : new ExternalHyperlink({ link: href, children });
 const para = (children, rest = {}) => new Paragraph({ children, spacing: { after: 80 }, ...rest });
-const cellRuns = (value, style) =>
-  value?.href ? [link(value.href, runs(value.text, { ...style, ...LINK }))] : runs(value, style);
+const cellRuns = (value, style) => {
+  if (Array.isArray(value)) return value.flatMap((v, i) => [...(i ? runs(', ', style) : []), ...cellRuns(v, style)]);
+  return value?.href ? [link(value.href, runs(value.text, { ...style, ...LINK }))] : runs(value, style);
+};
 /** A heading that links can jump to. */
-const title = (text, level, id) =>
+const title = (text, level, id, pageBreakBefore = false) =>
   new Paragraph({
     heading: level,
+    pageBreakBefore,
     keepNext: true,
     spacing: { before: 260, after: 100 },
     children: id ? [new Bookmark({ id, children: runs(text) })] : runs(text),
@@ -6854,10 +7025,10 @@ const BLOCKS = new Set('p div h1 h2 h3 h4 h5 h6 ul ol li pre table thead tbody t
 
 /** One step: the title, then one row for each part, with its label on the left. */
 function step(s, pictures) {
-  const row = (label, children, isLast) =>
+  const row = (label, children, isLast, color) =>
     new TableRow({
       children: [
-        [LABEL_WIDTH, para(runs(label, { bold: true, color: '52607A' }), { keepNext: !isLast })],
+        [LABEL_WIDTH, para(runs(label, LABEL), { keepNext: !isLast })],
         [PAGE_WIDTH - LABEL_WIDTH, ...children],
       ].map(
         ([width, ...content], i) =>
@@ -6865,7 +7036,7 @@ function step(s, pictures) {
             width: { size: width, type: WidthType.DXA },
             margins: { top: 30, bottom: 30, left: i ? 100 : 0, right: 60 },
             borders: allSides(NONE),
-            shading: label === 'Before you start' && i ? fill('FFF6E6') : undefined,
+            shading: color && i ? fill(color) : undefined,
             children: content,
           }),
       ),
@@ -6874,9 +7045,14 @@ function step(s, pictures) {
   const rows = s.parts.map(([label, html], i) => {
     const isLast = i === s.parts.length - 1 && !s.result;
     const content = fromHtml(html, pictures, !isLast);
-    return row(label, content.length ? content : [para([])], isLast);
+    return row(label, content.length ? content : [para([])], isLast, label === 'Before you start' && 'FFF6E6');
   });
-  if (s.result) rows.push(row('Result', [para(runs(s.result))], true));
+  if (s.result) {
+    const { ink, band } = RESULT[s.result.kind];
+    const text = [para(runs(s.result.text, { bold: true, color: ink }))];
+    if (s.result.comment) text.push(para(runs(s.result.comment)));
+    rows.push(row('Result', text, true, band));
+  }
   return [
     title(`${s.number}  ${s.title}`, HeadingLevel.HEADING_3, s.id),
     ...(rows.length ? [grid([LABEL_WIDTH, PAGE_WIDTH - LABEL_WIDTH], rows, NONE)] : []),
@@ -6892,7 +7068,7 @@ function block(b, pictures) {
 }
 
 const section = (s, pictures) => [
-  title(`${s.number}. ${s.title}`, HeadingLevel.HEADING_1, s.id),
+  title(`${s.number}. ${s.title}`, HeadingLevel.HEADING_1, s.id, s.number === 1), // page 1 is for the contents
   ...(s.about ? [para(runs(s.about, { color: '52607A' }))] : []),
   ...s.blocks.flatMap((b) => block(b, pictures)),
   para([link('#top', runs('Back to top', LINK))], { spacing: { before: 160, after: 240 } }),
@@ -6909,13 +7085,24 @@ export async function toWord(outline, pictures) {
       }),
   );
   const contents = outline.groups.flatMap((g) => [
-    para(runs(g.label, { bold: true, color: '52607A' }), { keepNext: true, spacing: { before: 140, after: 40 } }),
-    ...g.sections.map((s) =>
+    para(runs(g.label, { bold: true, color: '52607A' }), { keepNext: true, spacing: { before: 90, after: 20 } }),
+    ...g.sections.flatMap((s) => [
       para([link(`#${s.id}`, runs(`${s.number}. ${s.title}`, LINK))], {
         indent: { left: 280 },
-        spacing: { after: 30 },
+        spacing: { after: 6 },
       }),
-    ),
+      // Is this change needed, and where are its steps.
+      ...(s.changes || []).map(([label, answer, where]) =>
+        para(
+          [
+            ...runs(`${label}: `),
+            ...runs(answer, { bold: true }),
+            ...(where.length ? [...runs(', go to '), ...cellRuns(where)] : []),
+          ],
+          { indent: { left: 560 }, spacing: { after: 6 } },
+        ),
+      ),
+    ]),
   ]);
   const children = [
     para(runs(`Deployment runbook ${outline.number}`, { color: '52607A' })),
@@ -6960,6 +7147,71 @@ export async function toWord(outline, pictures) {
   return Packer.toBuffer(doc);
 }
 
+/server/runbook/finish.js
+// Finishing many steps and deployments with one click, and taking the last click back.
+import { DEPLOY_STATUS, ENVS, NOT_DEPLOYED, changeNumber, fail, list, log, now, oneOf } from '../helpers.js';
+
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/**
+ * body: { phases: ['pre'], steps: ['key of a step'], results: [{ targetId, env }], changeNumber }
+ * Only open work is finished. A step or deployment that failed is a finding, so it stays until a person changes it.
+ */
+export function finishMany(rb, body, by) {
+  const phaseIds = list(body.phases);
+  const stepKeys = list(body.steps);
+  const steps = rb.phases
+    .flatMap((p) => p.steps.filter((s) => phaseIds.includes(p.id) || stepKeys.includes(s.key)))
+    .filter((s) => ['todo', 'doing'].includes(s.status));
+  const results = list(body.results)
+    .map(({ targetId, env }) => ({
+      target: rb.release.targets.find((t) => t.id === targetId) || fail(404, 'Service not found'),
+      env: oneOf(env, ENVS, 'environment'),
+    }))
+    .filter(({ target, env }) => ['none', 'running'].includes(rb.matrix[target.id][env].status));
+  if (!steps.length && !results.length) fail(409, 'Nothing is open here. A failed step has to be changed on its own.');
+
+  if (body.changeNumber) rb.release.changeNumber = changeNumber(body.changeNumber);
+  const inProduction = results.some(({ env }) => ['PROD', 'COB'].includes(env));
+  if (inProduction && !rb.release.changeNumber)
+    fail(409, 'Enter the change number (CHG) before you record a PROD or COB deployment.');
+
+  const at = now();
+  rb.lastFinish = {
+    by,
+    at,
+    status: rb.status,
+    steps: steps.map(({ key, status, by, at }) => ({ key, status, by, at })),
+    results: results.map(({ target, env }) => ({ targetId: target.id, env, before: rb.matrix[target.id][env] })),
+  };
+  // A step that only says "write this procedure" was not done, so it is recorded as not needed.
+  for (const s of steps) Object.assign(s, { status: s.missing ? 'na' : 'done', by, at });
+  for (const { target, env } of results)
+    rb.matrix[target.id][env] = { ...NOT_DEPLOYED, status: 'success', build: target.build || '', by, at };
+  if (inProduction && rb.status === 'preparing') rb.status = 'deploying';
+
+  const parts = [
+    steps.length && `finished ${count(steps.length, 'step')} (${steps.map((s) => s.id).join(', ')})`,
+    ...ENVS.map((env) => {
+      const names = results.filter((r) => r.env === env).map((r) => r.target.name);
+      return names.length && `${env} ${DEPLOY_STATUS.success.toLowerCase()}: ${names.join(', ')}`;
+    }),
+  ];
+  log(rb, by, `With one click: ${parts.filter(Boolean).join('. ')}`);
+}
+
+/** Puts back what the last click changed. Anything a person changed after that click is kept. */
+export function undoFinish(rb, by) {
+  const last = rb.lastFinish || fail(409, 'There is nothing to undo.');
+  const all = new Map(rb.phases.flatMap((p) => p.steps).map((s) => [s.key, s]));
+  for (const { key, ...before } of last.steps) if (all.get(key)?.at === last.at) Object.assign(all.get(key), before);
+  for (const { targetId, env, before } of last.results)
+    if (rb.matrix[targetId]?.[env].at === last.at) rb.matrix[targetId][env] = before;
+  if (rb.status === 'deploying') rb.status = last.status;
+  rb.lastFinish = null;
+  log(rb, by, 'Undid the last click on Quick finish');
+}
+
 /server/runbook/gaps.js
 // What is still missing or looks wrong before PROD. "stop" must be fixed, "warn" must be checked.
 import { INTEGRITY } from './analyse.js';
@@ -6974,7 +7226,6 @@ export function gapsOf(rb, { settings, catalog, last }) {
   if (!r.changeNumber) add('stop', 'No change number (CHG). PROD and COB cannot start without it.', 'header');
   if (!r.deployer) add('stop', 'Nobody is named as the main deployer.', 'header');
   if (!r.secondDeployer) add('warn', 'Nobody is named as the secondary deployer.', 'header');
-  if (!r.backoutOwner) add('stop', 'Nobody is named as the backout owner, who decides on a rollback.', 'header');
   if (!r.dates?.prod) add('warn', 'No PROD release date.', 'header');
   if (!r.windowStart || !r.windowEnd) add('warn', 'The change window start and end are not set.', 'header');
   if (r.downtime) add('warn', 'This release needs downtime. Tell the users and get the window agreed.', 'header');
@@ -6988,7 +7239,7 @@ export function gapsOf(rb, { settings, catalog, last }) {
   for (const t of r.targets) {
     const c = catalog.find((x) => x.id === t.id);
     if (!t.build) add('warn', `${t.name}: no build number yet.`, 'targets');
-    if (!last(t.id, 'PROD'))
+    if (!last(t.id, 'PROD')?.build)
       add(
         'warn',
         `${t.name}: no earlier successful PROD build is recorded, so the rollback build is unknown.`,
@@ -7361,18 +7612,67 @@ function documentsUsed(phases) {
   return [...used.values()];
 }
 
+/server/runbook/links.js
+// Makes the names in a step clickable: a Jira ticket opens in Jira, and Lightspeed, Harness and
+// ServiceNow open their own site. The addresses come from the .env file. Without an address the text stays text.
+import { esc } from '../html.js';
+
+/** The tickets of a release belong to these projects: ABC for ABC-123. */
+const projectsOf = (r) =>
+  new Set(
+    [
+      r.jiraKey,
+      ...(r.items || []).flatMap((i) => i.jira),
+      ...r.targets.flatMap((t) => t.jiras || []),
+      ...(r.regression || []),
+    ]
+      .filter(Boolean)
+      .map((key) => key.replace(/-\d+$/, '')),
+  );
+
+/** Returns a function that adds the links to a piece of HTML. */
+export function linker(release, { jiraBase = '', tools = [] } = {}) {
+  const projects = projectsOf(release);
+  // Step IDs such as SVC-CFG-12 look like tickets, so only the projects of this release count.
+  const names = [
+    jiraBase && projects.size && `\\b(?:${[...projects].join('|')})-\\d+\\b`,
+    ...tools.map((t) => t.pattern),
+  ].filter(Boolean);
+  if (!names.length) return (html) => html;
+  const wanted = new RegExp(names.join('|'), 'gi');
+  const addressOf = (text) =>
+    tools.find((t) => new RegExp(`^${t.pattern}$`, 'i').test(text))?.url || `${jiraBase}/browse/${text.toUpperCase()}`;
+  const link = (text) => `<a href="${esc(addressOf(text))}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+
+  return (html) => {
+    if (!html) return html;
+    let inside = 0; // more than 0 inside a link or a command block, where nothing is changed
+    return html
+      .split(/(<[^>]*>)/)
+      .map((piece) => {
+        if (/^<(a|pre)\b/i.test(piece)) inside++;
+        else if (/^<\/(a|pre)>/i.test(piece)) inside--;
+        else if (!inside && !piece.startsWith('<')) return piece.replace(wanted, link);
+        return piece;
+      })
+      .join('');
+  };
+}
+
 /server/runbook/outline.js
 // The finished runbook as one list of sections, in reading order. The Word file, the HTML file and the
 // PDF are all made from this, so they always say the same. It holds what a reader needs to do the
 // deployment. Where a step came from, and what is still missing, stays in the app.
 //
 // outline  { number, title, overview, facts: [[label, cell]], groups: [{ label, sections }] }
-// section  { id, number, title, about, blocks }
+// section  { id, number, title, about, blocks, changes }. changes: [[label, 'Yes' or 'No', cell]], shown in the contents
 // block    { type: 'text', text } | { type: 'heading', text } | { type: 'table', columns, rows }
 //          | { type: 'step', id, number, title, parts: [[label, html]], pictures: [{ id, caption }], result }
-// cell     text, or { text, href }. A href that starts with # is a place in the same document.
+//          result: { kind: 'good' | 'bad' | 'warn' | 'open', text, comment }
+// cell     text, or { text, href }, or a list of these. A href that starts with # is a place in the same document.
 import { ENVS, STEP_STATUS } from '../helpers.js';
 import { esc } from '../html.js';
+import { dateText, momentText, windowText } from '../time.js';
 import { VAR_TYPES } from './generate.js';
 
 const TYPE = { planned: 'Planned release', maintenance: 'Maintenance (package upgrades)', hotfix: 'Hotfix' };
@@ -7382,26 +7682,13 @@ const GROUPS = [
   ['after', 'Testing and checks after the deployment'],
   ['if-needed', 'Only if something fails'],
 ];
+const RESULT_KIND = { done: 'good', failed: 'bad', skipped: 'warn', na: 'open', doing: 'open' };
 const NOT_WRITTEN = 'The steps for this part are not written yet. Ask the main deployer before you go on.';
 
 const text = (value) => ({ type: 'text', text: value });
 const heading = (value) => ({ type: 'heading', text: value });
 const table = (columns, rows) => ({ type: 'table', columns, rows });
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const names = (targets) => targets.map((t) => t.name).join(', ');
-
-/** 2026-12-29 or 2026-12-29T18:00 as "Dec 29, 2026" or "Dec 29, 2026, 6:00 PM". The time is not moved to another zone. */
-export function dateText(value) {
-  if (!value) return '';
-  const hasTime = value.includes('T');
-  const date = new Date(hasTime ? `${value.slice(0, 16)}Z` : `${value}T00:00Z`);
-  return date.toLocaleString('en-US', {
-    timeZone: 'UTC',
-    dateStyle: 'medium',
-    ...(hasTime ? { timeStyle: 'short' } : {}),
-  });
-}
-const recordedAt = (value) => (value ? `${dateText(value)} UTC` : '');
 
 /** Commands that are typed as a normal line in the Word procedure are shown as commands. */
 const COMMAND =
@@ -7413,7 +7700,7 @@ export function outlineOf(v, { jiraBase = '' } = {}) {
   const tickets = ticketsOf(r, jiraBase);
   const phases = (when) => v.phases.filter((p) => p.when === when).map((p) => phaseSection(v, p));
   const groups = [
-    { label: 'This release', sections: [deployed(v), updates(r)] },
+    { label: 'This release', sections: [deployed(v), updates(v)] },
     ...GROUPS.map(([when, label]) => ({ label, sections: phases(when) })),
     { label: 'Records', sections: [record(v), signoffs(v), teamUpdates(v), result(v), tickets] },
   ]
@@ -7433,8 +7720,7 @@ function factsOf(r, tickets) {
     ['Build number', builds.join('\n')],
     ['Main deployer', r.deployer || 'Not named yet'],
     ['Secondary deployer', r.secondDeployer || 'Not named yet'],
-    ['Backout owner', r.backoutOwner],
-    ['Change window', [r.windowStart, r.windowEnd].filter(Boolean).map(dateText).join(' to ')],
+    ['Change window', windowText(r.windowStart, r.windowEnd, r.timeZone)],
     ['UAT date', dateText(r.dates?.uat)],
     ['PROD date', dateText(r.dates?.prod)],
     ['Release branch', r.branch],
@@ -7478,23 +7764,35 @@ function deployed(v) {
   };
 }
 
-/** Is there a Vault, configuration or database update? And which values change. */
-function updates(r) {
+const sectionId = (phaseId) => phaseId.replace(/[^\w-]/g, '-');
+
+/** Is there a Vault, configuration or database update? Each yes is a link to its steps. Then the values that change. */
+function updates(v) {
+  const r = v.release;
+  const toSteps = (phaseId, label) =>
+    v.phases.some((p) => p.id === phaseId) ? { text: label, href: `#${sectionId(phaseId)}` } : label;
   const secret = r.targets.filter((t) => t.flags.secret || t.variables?.some((x) => x.sensitive));
   const config = r.targets.filter((t) => t.flags.config || t.variables?.some((x) => !x.sensitive));
-  const row = (label, targets) => [label, targets.length ? 'Yes' : 'No', names(targets)];
+  const change = (label, targets) => [
+    label,
+    targets.length ? 'Yes' : 'No',
+    targets.map((t) => toSteps(`config.${t.id}`, t.name)),
+  ];
+  const changes = [
+    change('Vault secrets', secret),
+    change('Configuration (ConfigMap)', config),
+    [
+      'Database',
+      r.database?.needed ? 'Yes' : 'No',
+      r.database?.needed ? [toSteps('database', 'Database changes')] : [],
+    ],
+  ];
   return {
     id: 'updates',
     title: 'Vault, configuration and database updates',
+    changes,
     blocks: [
-      table(
-        ['Update', 'Needed', 'For'],
-        [
-          row('Vault secrets', secret),
-          row('Configuration (ConfigMap)', config),
-          ['Database', r.database?.needed ? 'Yes' : 'No', r.database?.needed ? r.database.notes : ''],
-        ],
-      ),
+      table(['Update', 'Needed', 'Go to the steps'], changes),
       ...r.targets
         .filter((t) => t.variables?.length)
         .flatMap((t) => [
@@ -7515,7 +7813,7 @@ function updates(r) {
 function phaseSection(v, phase) {
   const r = v.release;
   const suffix = (s) => (phase.id === 'close' ? r.targets.find((t) => t.id === s.targetId)?.name : '');
-  const toBlock = (s) => stepBlock(s, suffix(s));
+  const toBlock = (s) => stepBlock(s, suffix(s), r.timeZone);
   const blocks = [];
   if (phase.showDatabase)
     blocks.push(
@@ -7531,14 +7829,14 @@ function phaseSection(v, phase) {
   blocks.push(...usual.map(toBlock));
   if (phase.references.length) blocks.push(heading('Commands for these steps'), ...phase.references.map(toBlock));
   return {
-    id: phase.id.replace(/[^\w-]/g, '-'),
+    id: sectionId(phase.id),
     title: phase.title,
     about: phase.manual ? 'This service is deployed by hand. Check that these steps fit it before you start.' : '',
     blocks,
   };
 }
 
-function stepBlock(s, suffix) {
+function stepBlock(s, suffix, timeZone) {
   if (s.missing) return text(NOT_WRITTEN);
   const parts = [
     ['Before you start', s.warning],
@@ -7556,10 +7854,20 @@ function stepBlock(s, suffix) {
     sourceId: s.id,
     title: s.title + (suffix ? `: ${suffix}` : ''),
     parts: parts.filter(([, html]) => html).map(([label, html]) => [label, showCommands(html)]),
-    pictures: s.proof.map((p) => ({ id: p.id, caption: `Added by ${p.by}, ${recordedAt(p.at)}` })),
+    pictures: s.proof.map((p) => ({ id: p.id, caption: `Added by ${p.by}, ${momentText(p.at, timeZone)}` })),
     result: started
-      ? [STEP_STATUS[s.status], s.by, recordedAt(s.at), s.comment].filter(Boolean).join(', ')
-      : s.comment || '',
+      ? {
+          kind: RESULT_KIND[s.status],
+          text: [
+            STEP_STATUS[s.status],
+            s.by && `${s.status === 'done' ? 'signed off' : 'recorded'} by ${s.by}`,
+            momentText(s.at, timeZone),
+          ]
+            .filter(Boolean)
+            .join(', '),
+          comment: s.comment,
+        }
+      : s.comment && { kind: 'open', text: STEP_STATUS.todo, comment: s.comment },
   };
 }
 
@@ -7567,7 +7875,7 @@ function record(v) {
   const rows = v.release.targets.flatMap((t) =>
     Object.entries(v.matrix[t.id] || {})
       .filter(([, d]) => d.status !== 'none')
-      .map(([env, d]) => [t.name, env, d.build, d.statusLabel, d.by, recordedAt(d.at), d.note]),
+      .map(([env, d]) => [t.name, env, d.build, d.statusLabel, d.by, momentText(d.at, v.release.timeZone), d.note]),
   );
   return (
     rows.length && {
@@ -7584,7 +7892,7 @@ const signoffs = (v) => ({
   blocks: [
     table(
       ['Role', 'Decision', 'Name', 'Time', 'Comment'],
-      v.signoffs.map((s) => [s.role, s.statusLabel, s.name, recordedAt(s.at), s.comment]),
+      v.signoffs.map((s) => [s.role, s.statusLabel, s.name, momentText(s.at, v.release.timeZone), s.comment]),
     ),
   ],
 });
@@ -7596,7 +7904,7 @@ const teamUpdates = (v) =>
     blocks: [
       table(
         ['Time', 'From', 'Update'],
-        v.updates.map((u) => [recordedAt(u.at), `${u.by} (${u.role})`, u.text]),
+        v.updates.map((u) => [momentText(u.at, v.release.timeZone), `${u.by} (${u.role})`, u.text]),
       ),
     ],
   };
@@ -7607,7 +7915,7 @@ const result = (v) =>
     title: `Result: ${v.closure.outcomeLabel}`,
     blocks: [
       text(v.closure.summary),
-      text(`Closed by ${v.closure.by}, ${recordedAt(v.closure.at)}`),
+      text(`Closed by ${v.closure.by}, ${momentText(v.closure.at, v.release.timeZone)}`),
       v.closure.exceptions && text(`Open items accepted: ${v.closure.exceptions}`),
     ].filter(Boolean),
   };
@@ -7690,7 +7998,7 @@ export function valuesFor(rb, targetId, catalog, settings, last) {
     RELEASE_BRANCH: r.branch,
     DEPLOYER: r.deployer,
     SECONDARY_DEPLOYER: r.secondDeployer,
-    BACKOUT_OWNER: r.backoutOwner,
+    BACKOUT_OWNER: r.deployer, // some Word documents still use this name
     PROCESS_OWNER: r.processOwner,
   };
   if (t) {
@@ -7723,15 +8031,54 @@ export function fill(html, values) {
 }
 
 const HTML_FIELDS = ['where', 'action', 'expected', 'ifNot', 'evidence', 'warning', 'when', 'source', 'note', 'body'];
-export function fillStep(s, values) {
+/** finish: a last change to each text, such as adding links. */
+export function fillStep(s, values, finish = (html) => html) {
   const out = { ...s };
-  for (const f of HTML_FIELDS) out[f] = fill(s[f], values);
+  for (const f of HTML_FIELDS) out[f] = finish(fill(s[f], values));
   return out;
+}
+
+/server/runbook/refresh.js
+// Keeps runbooks up to date with the Word documents.
+import { log, now } from '../helpers.js';
+import { generate } from './generate.js';
+
+/** Builds the steps again. Steps that are still there keep their status, comment and pictures. */
+export function rebuild(rb, release, { store, catalog }) {
+  const docs = store.list('documents');
+  Object.assign(rb, generate({ draft: release, docs, catalog: catalog(), previous: rb }), { release });
+}
+
+const versions = (documents) =>
+  documents
+    .map((d) => `${d.id} ${d.version}`)
+    .sort()
+    .join();
+
+/**
+ * Runs after a document changed. A runbook that is still being prepared takes the new text by itself.
+ * After the deployment has started, the steps never change under the hands of the deployer: that runbook
+ * shows "Newer procedures are available" and waits for a click.
+ */
+export async function refreshPrepared(shared) {
+  const { store, catalog } = shared;
+  for (const { id } of store.list('runbooks').filter((rb) => rb.status === 'preparing')) {
+    const rb = store.get('runbooks', id);
+    const { documents } = generate({ draft: rb.release, docs: store.list('documents'), catalog: catalog() });
+    if (versions(documents) === versions(rb.documents)) continue;
+    await store.update('runbooks', id, (current) => {
+      if (current.status !== 'preparing') return;
+      rebuild(current, current.release, shared);
+      log(current, 'Orion Runbook', 'Took over the newest text and pictures of the Word documents');
+      current.updatedAt = now();
+    });
+  }
 }
 
 /server/runbook/release.js
 // Checks the release details that a person sends, and keeps only what is known.
 import { ENVS, changeNumber, dateOrEmpty, dateTimeOrEmpty, fail, list, oneOf, str } from '../helpers.js';
+import { timeZoneOrEmpty } from '../time.js';
 import { redactDeep } from '../redact.js';
 import { newTarget } from './analyse.js';
 
@@ -7794,9 +8141,9 @@ export function cleanRelease(sent, catalog, oldRelease = {}) {
     validation: texts(b.validation, 1000).slice(0, 40),
     deployer: str(b.deployer, 120),
     secondDeployer: str(b.secondDeployer, 120),
-    backoutOwner: str(b.backoutOwner, 120),
     processOwner: str(b.processOwner, 120),
     dates: Object.fromEntries(['dev', 'prCall', 'uat', 'prod'].map((key) => [key, dateOrEmpty(b.dates?.[key])])),
+    timeZone: timeZoneOrEmpty(b.timeZone),
     windowStart: dateTimeOrEmpty(b.windowStart),
     windowEnd: dateTimeOrEmpty(b.windowEnd),
     database: {
@@ -7903,6 +8250,8 @@ export function readRfp(description) {
 /server/runbook/view.js
 // What the pages show for a runbook: the stored record, plus everything that is worked out from it.
 import { DEPLOY_STATUS, ENVS, FINISHED, GOOD, OUTCOME, RUNBOOK_STATUS, SIGN_STATUS } from '../helpers.js';
+import { HOME_ZONE, dayIn } from '../time.js';
+import { linker } from './links.js';
 import { gapsOf } from './gaps.js';
 import { fill, fillStep, valuesFor } from './placeholders.js';
 
@@ -7914,8 +8263,8 @@ const progressOf = (runbook) => {
 };
 
 export class RunbookView {
-  constructor({ store, settings, catalog }) {
-    Object.assign(this, { store, settings, catalog });
+  constructor({ store, config, settings, catalog }) {
+    Object.assign(this, { store, config, settings, catalog });
   }
 
   /** Every recorded deployment, newest first. */
@@ -7930,6 +8279,7 @@ export class RunbookView {
             id: `${rb.id}.${t.id}.${env}`,
             targetId: t.id,
             env,
+            day: dayIn(d.at, rb.release.timeZone),
             changeNumber: rb.release.changeNumber,
             runbookId: rb.id,
             number: rb.number,
@@ -7970,7 +8320,9 @@ export class RunbookView {
 
   /** The whole runbook, with the placeholders filled in. */
   full(rb) {
-    const { release, closure } = rb;
+    const { closure } = rb;
+    const release = { ...rb.release, timeZone: rb.release.timeZone || HOME_ZONE };
+    const withLinks = linker(release, { jiraBase: this.config.jira.base, tools: this.config.tools });
     const settings = this.settings();
     const catalog = this.catalog();
 
@@ -7994,9 +8346,9 @@ export class RunbookView {
       const values = (targetId) => valuesFor(rb, targetId || phase.targetId, catalog, settings, lastGood);
       return {
         ...phase,
-        notes: phase.notes.map((n) => ({ ...n, html: fill(n.html, values()) })),
-        steps: phase.steps.map((s) => fillStep(s, values(s.targetId))),
-        references: phase.references.map((s) => fillStep(s, values())),
+        notes: phase.notes.map((n) => ({ ...n, html: withLinks(fill(n.html, values())) })),
+        steps: phase.steps.map((s) => fillStep(s, values(s.targetId), withLinks)),
+        references: phase.references.map((s) => fillStep(s, values(), withLinks)),
       };
     });
 
@@ -8013,6 +8365,7 @@ export class RunbookView {
     };
     return {
       ...rb,
+      release,
       phases,
       matrix,
       last,
@@ -8034,13 +8387,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_CATALOG, DEFAULT_SETTINGS } from './catalog.js';
 import { docId, importDocument } from './documents/import.js';
-import { ROLES } from './documents/roles.js';
-
-async function filesIn(dir) {
-  const files = await fs.readdir(dir).catch(() => []);
-  // Word keeps a hidden "~$name.docx" file next to a document that is open.
-  return files.filter((f) => /\.(docx|md|html?)$/i.test(f) && !/^~\$|^readme/i.test(f)).sort();
-}
+import { filesIn, loadDocumentsFolder } from './documents/folder.js';
 
 export async function seed(store, config) {
   if (!store.get('app', 'settings')) await store.put('app', 'settings', DEFAULT_SETTINGS);
@@ -8048,32 +8395,20 @@ export async function seed(store, config) {
 
   for (const file of await filesIn(config.starterDir)) {
     const old = store.get('documents', docId(file));
-    if (!old)
+    // An earlier version showed the file name with its ending.
+    if (old?.starter && old.name.endsWith('.md'))
+      await store.put('documents', old.id, { ...old, name: old.name.replace(/\.md$/, '') });
+    // A built-in procedure that is still in use follows the text of the app. An uploaded one is never touched.
+    if (!old || (old.starter && !old.archived))
       await importDocument(store, {
         name: file,
         buffer: await fs.readFile(path.join(config.starterDir, file)),
         by: 'Built in',
         starter: true,
       });
-    // An earlier version showed the file name with its ending.
-    else if (old.starter && old.name.endsWith('.md'))
-      await store.put('documents', old.id, { ...old, name: old.name.replace(/\.md$/, '') });
   }
 
   await loadDocumentsFolder(store, config);
-}
-
-/** Reads the Word files in the documents folder. Files that did not change are skipped. */
-export async function loadDocumentsFolder(store, config) {
-  for (const file of await filesIn(config.docsDir)) {
-    try {
-      const buffer = await fs.readFile(path.join(config.docsDir, file));
-      const { doc, unchanged } = await importDocument(store, { name: file, buffer, by: 'documents folder' });
-      if (!unchanged) console.log(`Loaded ${file} as "${ROLES[doc.role]}", ${doc.steps.length} steps.`);
-    } catch (e) {
-      console.error(`Could not load ${file}: ${e.message}`);
-    }
-  }
 }
 
 /server/sources/confluence.js
@@ -8996,6 +9331,60 @@ export class Store {
   }
 }
 
+/server/time.js
+// Dates and times as text, in the time zone of the runbook.
+// A moment (2026-12-29T23:10:00.000Z) is moved to that zone. A typed date or window time is shown as typed.
+
+/** The time zone of the computer the app runs on. Used when a runbook has none of its own. */
+export const HOME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** Returns the zone, or '' when it is not a real one such as America/Chicago. */
+export function timeZoneOrEmpty(value) {
+  try {
+    return value ? new Intl.DateTimeFormat('en-US', { timeZone: String(value) }).resolvedOptions().timeZone : '';
+  } catch {
+    return '';
+  }
+}
+
+/** 2026-12-29 or 2026-12-29T18:00 as "Dec 29, 2026" or "Dec 29, 2026, 6:00 PM". */
+export function dateText(value) {
+  if (!value) return '';
+  const hasTime = value.includes('T');
+  return new Date(hasTime ? `${value.slice(0, 16)}Z` : `${value}T00:00Z`).toLocaleString('en-US', {
+    timeZone: 'UTC', // the value has no zone, so it must not be moved
+    dateStyle: 'medium',
+    ...(hasTime ? { timeStyle: 'short' } : {}),
+  });
+}
+
+/** CST or CDT, depending on the day. */
+const zoneName = (date, timeZone) =>
+  new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'short' })
+    .formatToParts(date)
+    .find((p) => p.type === 'timeZoneName').value;
+
+/** "Dec 29, 2026, 5:10 PM CST" */
+export function momentText(value, zone) {
+  if (!value) return '';
+  const timeZone = zone || HOME_ZONE;
+  const date = new Date(value);
+  const text = date.toLocaleString('en-US', { timeZone, dateStyle: 'medium', timeStyle: 'short' });
+  return `${text} ${zoneName(date, timeZone)}`;
+}
+
+/** "Dec 29, 2026, 6:00 PM to 10:00 PM CST" */
+export function windowText(start, end, zone) {
+  if (!start && !end) return '';
+  const sameDay = start && end && start.slice(0, 10) === end.slice(0, 10);
+  const endText = sameDay ? dateText(end).split(', ').at(-1) : dateText(end);
+  const text = [dateText(start), endText].filter(Boolean).join(' to ');
+  return `${text} ${zoneName(new Date(`${start || end}Z`), zone || HOME_ZONE)}`;
+}
+
+/** The day on the calendar in that zone, as 2026-12-29. */
+export const dayIn = (value, zone) => new Date(value).toLocaleDateString('en-CA', { timeZone: zone || HOME_ZONE });
+
 /skills/change-a-screen.md
 # Change a screen
 
@@ -9186,7 +9575,7 @@ Starter text. Upload your own Word document with the same name to replace it. It
 - Where: PROD cluster
 - Do: Run `oc get pods -n <NAMESPACE> -w | grep <DEPLOYMENT_NAME>`.
 - Expected: All 3 new pods are ready in about 20 to 30 minutes. Old pods serve users until then.
-- If not: Tell `<BACKOUT_OWNER>` and decide on a rollback.
+- If not: Tell `<DEPLOYER>` and decide on a rollback.
 - Evidence: Screenshot of the pods.
 
 ### STEP DEP-07 — Deploy COB
@@ -9194,7 +9583,7 @@ Starter text. Upload your own Word document with the same name to replace it. It
 - Where: Harness, the pipeline that ends in `release`
 - Do: Run the same build `<BUILD_NUMBER>` for COB with `<CHG_NUMBER>`.
 - Expected: All pods in COB are ready.
-- If not: Tell `<BACKOUT_OWNER>`.
+- If not: Tell `<DEPLOYER>`.
 - Evidence: Screenshot of the Harness run.
 
 /starter-documents/post-deployment.md
@@ -9208,7 +9597,7 @@ Starter text. Upload your own Word document with the same name to replace it. It
 - Where: PROD and COB clusters
 - Do: Run `oc get pods -n <NAMESPACE>`. Compare it with the list from before the deployment.
 - Expected: No pod is failing or restarting.
-- If not: Tell `<BACKOUT_OWNER>`.
+- If not: Tell `<DEPLOYER>`.
 - Evidence: Screenshot of the pod list.
 
 ### STEP POST-02 — Test the portal
@@ -9272,11 +9661,11 @@ Starter text. Upload your own Word document with the same name to replace it. It
 - Meta: v1 | Last tested: not tested | CHG tag: pre-test
 - Do: For each service, check that the last good build in this runbook can still be selected in the Harness release pipeline.
 - Expected: The earlier build is available.
-- If not: Stop. Agree a rollback with the backout owner.
+- If not: Stop. Agree a rollback with the main deployer.
 
 ### STEP PRE-05 — Go or no-go
 - Meta: v1 | Last tested: not tested | CHG tag: pre-test
-- Do: Check that the developer and QA have tested UAT. Then agree with `<BACKOUT_OWNER>` and the developers that the deployment can start.
+- Do: Check that the developer and QA have tested UAT. Then agree with `<DEPLOYER>` and the developers that the deployment can start.
 - Expected: UAT is signed off, and everyone says go.
 - If not: No-go. Write the reason.
 
@@ -9289,7 +9678,7 @@ Starter text. Upload your own Word document with the same name to replace it. No
 ### STEP RB-01 — Decide
 - Meta: v1 | Last tested: not tested | CHG tag: none
 - When: Pods do not become healthy, or a main function does not work.
-- Do: Tell `<BACKOUT_OWNER>` what fails. The backout owner decides. Latest time to decide: TBD
+- Do: Tell `<DEPLOYER>` what fails. The main deployer decides. Latest time to decide: TBD
 - Expected: The decision is recorded in this runbook.
 - If not: Keep checking and tell the team.
 
@@ -9395,14 +9784,14 @@ Starter text. Upload your own Word document with the same name to replace it. Co
 - Where: Terminal, cluster of the environment
 - Do: Find the ConfigMap: `oc get configmap -n <NAMESPACE> | grep <SERVICE_NAME>`. Its name can end in a number (a Helm counter). Then run `oc get configmap <CONFIGMAP_NAME> -n <NAMESPACE> -o yaml` and find `<NAME>`. Never print a secret.
 - Expected: The value matches the variable table for that environment.
-- If not: Stop. Compare with the files. Tell the backout owner.
+- If not: Stop. Compare with the files. Tell the main deployer.
 - Evidence: Screenshot of that line.
 
 ### STEP SVC-CFG-11 — Check the pods use the new value
 - Meta: v1 | Last tested: not tested | CHG tag: post-check
 - Do: If the RFP says Restart Required: Yes, check that the pods were restarted after the deploy (`oc get pods -n <NAMESPACE>`, AGE). Then check the feature that uses the setting.
 - Expected: Pods are new, the feature works.
-- If not: A ConfigMap change alone may not restart the pods (OI-130). Ask the process owner. Do not restart a PROD pod without the backout owner.
+- If not: A ConfigMap change alone may not restart the pods (OI-130). Ask the process owner. Do not restart a PROD pod without the main deployer.
 
 ### STEP SVC-CFG-12 — Remove old variables (types D and E), after success only
 - Meta: v1 | Last tested: not tested | CHG tag: implementation
@@ -9452,7 +9841,7 @@ Starter text. Upload your own Word document with the same name to replace it. It
 - Where: PROD cluster
 - Do: Run `oc get pods -n <NAMESPACE> | grep <DEPLOYMENT_NAME>`.
 - Expected: The new pods are ready and are not restarting.
-- If not: Tell `<BACKOUT_OWNER>`.
+- If not: Tell `<DEPLOYER>`.
 - Evidence: Screenshot of the pods.
 
 ### STEP SVC-DEP-06 — Deploy and check COB
@@ -9460,7 +9849,7 @@ Starter text. Upload your own Word document with the same name to replace it. It
 - Where: Harness and the COB cluster
 - Do: Repeat the last two steps for COB with the same build.
 - Expected: The pods in COB are ready.
-- If not: Tell `<BACKOUT_OWNER>`.
+- If not: Tell `<DEPLOYER>`.
 
 /starter-documents/update-configmap-variables.md
 # Update ConfigMap Variables for RHDH
@@ -9511,7 +9900,7 @@ Starter text. Upload your own Word document with the same name to replace it. Wr
 - Where: Terminal, cluster of the environment
 - Do: Run `oc get configmap -n <NAMESPACE> | grep <CONFIGMAP_NAME>` to find the full name. Then run `oc get configmap <CONFIGMAP_FULL_NAME> -n <NAMESPACE> -o yaml` and find `<NAME>`.
 - Expected: The value is right for this environment. A new pod has started, and the feature works in the UI.
-- If not: Stop. Tell the backout owner.
+- If not: Stop. Tell the main deployer.
 - Evidence: Screenshot of that line.
 
 /starter-documents/update-hcv-secrets.md
@@ -9578,7 +9967,7 @@ import { loadConfig } from '../server/config.js';
 import { Store } from '../server/store/index.js';
 import { createApp } from '../server/app.js';
 import { seed } from '../server/seed.js';
-import { PNG, issues, pageStorage, numberedDoc, stepDoc } from './fixtures.js';
+import { PNG, issues, pageStorage, numberedDoc, postDoc, stepDoc } from './fixtures.js';
 
 let dir, store, server, fake, base, config;
 const seenAuth = [];
@@ -9641,6 +10030,7 @@ before(async () => {
   });
   store = await new Store(config).open();
   await seed(store, config);
+  config.docsEvery = 50;
   server = (await createApp({ store, config })).listen(0, '127.0.0.1');
   await new Promise((r) => server.on('listening', r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -9922,6 +10312,42 @@ test('closing needs reasons, then feeds the next runbook', async () => {
   assert.equal((await call('POST', `${u}/reopen`, { reason: 'late fix' })).body.status, 'waiting');
 });
 
+test('many steps and deployments are finished with one click, and it can be undone', async () => {
+  const { draft } = (await call('POST', '/api/import', { jiraKey: 'DEMO-500', jiraEmail: 'a.b@example.com' })).body;
+  const rb = (await call('POST', '/api/runbooks', { ...draft, title: 'One click', changeNumber: '' })).body;
+  const u = `/api/runbooks/${rb.id}`;
+  const uat = rb.phases.filter((p) => p.id.startsWith('uat.'));
+  const results = rb.release.targets.map((t) => ({ targetId: t.id, env: 'UAT' }));
+  const failed = uat[0].steps[0];
+  await call('PATCH', `${u}/steps/${encodeURIComponent(failed.key)}`, { status: 'failed', comment: 'Broken' });
+
+  let v = (await call('POST', `${u}/finish`, { phases: uat.map((p) => p.id), results })).body;
+  const uatSteps = v.phases.filter((p) => p.id.startsWith('uat.')).flatMap((p) => p.steps);
+  assert.deepEqual(
+    uatSteps.filter((s) => s.status !== 'done').map((s) => s.key),
+    [failed.key],
+    'a failed step stays failed',
+  );
+  assert.ok(rb.release.targets.every((t) => v.matrix[t.id].UAT.status === 'success' && v.matrix[t.id].UAT.at));
+  assert.equal((await call('POST', `${u}/finish`, { phases: ['nothing'] })).status, 409);
+
+  const prod = results.map((r) => ({ ...r, env: 'PROD' }));
+  assert.equal((await call('POST', `${u}/finish`, { results: prod })).status, 409, 'PROD needs a change number');
+  v = (await call('POST', `${u}/finish`, { results: prod, changeNumber: 'CHG0012345' })).body;
+  assert.deepEqual([v.status, v.matrix[prod[0].targetId].PROD.status], ['deploying', 'success']);
+
+  // Changed by a person after the click, so undo leaves it alone.
+  await call('PATCH', `${u}/deployments/${prod[0].targetId}/PROD`, { status: 'failed', note: 'Pods restart' });
+  v = (await call('POST', `${u}/finish/undo`)).body;
+  assert.deepEqual(
+    prod.map((r) => v.matrix[r.targetId].PROD.status),
+    prod.map((_, i) => (i ? 'none' : 'failed')),
+  );
+  assert.equal(v.matrix[prod[0].targetId].UAT.status, 'success', 'only the last click is undone');
+  assert.equal((await call('POST', `${u}/finish/undo`)).status, 409);
+  await call('PATCH', `${u}/deployments/${prod[0].targetId}/PROD`, { status: 'none' });
+});
+
 test('blocks requests from other websites', async () => {
   assert.equal((await fetch(`${base}/api/runbooks`, { method: 'POST' })).status, 403);
   assert.equal((await call('GET', '/api/assets/..%2f..%2fx')).status, 404);
@@ -9946,6 +10372,48 @@ test('passcode', async () => {
     200,
   );
   s.close();
+});
+
+test('a Word file saved in the documents folder reaches the runbook by itself', async () => {
+  const file = path.join(config.docsDir, 'Post-Deployment.docx');
+  const { draft } = (await call('POST', '/api/import', { jiraKey: 'DEMO-500', jiraEmail: 'a.b@example.com' })).body;
+  const { id } = (await call('POST', '/api/runbooks', { ...draft, title: 'Follows Word' })).body;
+  const post = async () => (await call('GET', `/api/runbooks/${id}`)).body.phases.find((p) => p.id === 'post').steps;
+  const save = async (text, pictures) => {
+    await fs.mkdir(config.docsDir, { recursive: true });
+    await fs.writeFile(file, await postDoc(text, pictures));
+    for (let i = 0; i < 100; i++) {
+      const steps = await post();
+      if (steps[0].action.includes(text)) return steps;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return assert.fail(`"${text}" did not reach the runbook`);
+  };
+  const pictures = (steps) => (JSON.stringify(steps).match(/<img /g) || []).length;
+
+  let steps = await save('Open the portal', 1);
+  assert.equal(pictures(steps), 1);
+  await call('PATCH', `/api/runbooks/${id}/steps/${encodeURIComponent(steps[0].key)}`, { status: 'done' });
+  steps = await save('Open the new portal', 2);
+  assert.deepEqual([pictures(steps), steps[0].status], [2, 'done'], 'pictures are added, progress is kept');
+  steps = await save('Open the portal again', 0);
+  assert.equal(pictures(steps), 0, 'removed pictures are gone');
+
+  // A newer upload is not replaced by the older file that still lies in the folder.
+  const form = new FormData();
+  form.append('files', new Blob([await postDoc('Uploaded text', 0)]), 'Post-Deployment.docx');
+  await call('POST', '/api/documents', form);
+  await call('POST', '/api/documents/check');
+  assert.match((await post())[0].action, /Uploaded text/);
+
+  // After the deployment has started, new text waits for a click.
+  await call('PATCH', `/api/runbooks/${id}`, { status: 'deploying' });
+  const again = new FormData();
+  again.append('files', new Blob([await postDoc('Later text', 0)]), 'Post-Deployment.docx');
+  await call('POST', '/api/documents', again);
+  const rb = (await call('GET', `/api/runbooks/${id}`)).body;
+  assert.equal(rb.newerDocs.length, 1);
+  assert.match(rb.phases.find((p) => p.id === 'post').steps[0].action, /Uploaded text/);
 });
 
 /test/demo.js
@@ -10022,6 +10490,7 @@ const fake = http
       JIRA_PAT: 'x',
       CONF_BASE: f,
       CONF_PAT: 'x',
+      RUNBOOK_LIGHTSPEED_URL: 'https://lightspeed.example.com',
     });
     const store = await new Store(config).open();
     await seed(store, config);
@@ -10085,6 +10554,28 @@ export const stepDoc = (ns = 'team-svcs-orion-000001') =>
               heading: HeadingLevel.HEADING_3,
             }),
             b('Do: Open a clean-up PR.'),
+          ],
+        },
+      ],
+    }),
+  );
+
+/** A short procedure with one step, some text and a number of pictures. */
+export const postDoc = (text, pictures) =>
+  Packer.toBuffer(
+    new Document({
+      sections: [
+        {
+          children: [
+            new Paragraph({ text: 'STEP POST-01 — Test the portal', heading: HeadingLevel.HEADING_3 }),
+            b(`Do: ${text}`),
+            ...Array.from(
+              { length: pictures },
+              () =>
+                new Paragraph({
+                  children: [new ImageRun({ type: 'png', data: PNG, transformation: { width: 20, height: 20 } })],
+                }),
+            ),
           ],
         },
       ],
@@ -10518,7 +11009,9 @@ import { pageFromText, pageRef, readPage, normDates, sliceByText } from '../serv
 import { emailFromName } from '../server/sources/jira-email.js';
 import { normaliseIssue } from '../server/sources/jira.js';
 import { dashboardOf, lastMonths } from '../server/routes/dashboard.js';
-import { dateText, outlineOf } from '../server/runbook/outline.js';
+import { outlineOf } from '../server/runbook/outline.js';
+import { linker } from '../server/runbook/links.js';
+import { dateText, dayIn, momentText, timeZoneOrEmpty, windowText } from '../server/time.js';
 import { buildDraft, extractPlugins, readFlags } from '../server/runbook/analyse.js';
 import { DEFAULT_CATALOG as catalog, DEFAULT_SETTINGS as settings, matchName } from '../server/catalog.js';
 import { stepDoc, numberedDoc, pageStorage, issues, rfp, SHA } from './fixtures.js';
@@ -10722,7 +11215,8 @@ test('the finished runbook has numbered sections, and steps link to each other',
   assert.equal(first.parts[0][1], '<pre><code>$ oc get pods</code></pre>');
   assert.equal(second.parts[0][1], 'Go to step RB-01.', 'a step that is not written has no place to link to');
   assert.equal(sections[3].blocks[1].parts[0][1], 'See <a href="#step-3-1">step 3.1</a>, not PRE-010');
-  assert.deepEqual(sections[1].blocks[0].rows[0], ['Vault secrets', 'Yes', 'A']);
+  assert.deepEqual(sections[1].changes[0], ['Vault secrets', 'Yes', ['A']], 'no link when there are no steps to go to');
+  assert.deepEqual(sections[1].changes[2], ['Database', 'No', []]);
   assert.deepEqual(
     sections[5].blocks[0].rows.map((r) => [r[0].href, r[1]]),
     [
@@ -10765,6 +11259,36 @@ test('the dashboard counts releases and services by month', () => {
       ['b', 0, 1],
     ],
   );
+});
+
+test('times are shown in the time zone of the runbook', () => {
+  const plain = (text) => text.replace(/\s/g, ' ');
+  const zone = 'America/Chicago';
+  assert.equal(plain(momentText('2026-12-30T01:10:00Z', zone)), 'Dec 29, 2026, 7:10 PM CST');
+  assert.equal(plain(momentText('2026-07-01T01:10:00Z', zone)), 'Jun 30, 2026, 8:10 PM CDT');
+  assert.equal(
+    plain(windowText('2026-12-29T18:00', '2026-12-29T22:00', zone)),
+    'Dec 29, 2026, 6:00 PM to 10:00 PM CST',
+  );
+  assert.equal(dayIn('2027-01-01T02:00:00Z', zone), '2026-12-31');
+  assert.deepEqual([timeZoneOrEmpty('Dallas'), timeZoneOrEmpty(zone)], ['', zone]);
+});
+
+test('tickets and tools in a step become links', () => {
+  const release = { jiraKey: 'ABC-1', targets: [], items: [{ jira: ['XY-2'] }] };
+  const add = linker(release, {
+    jiraBase: 'https://site.example',
+    tools: [{ pattern: '\\blight ?speed\\b', url: 'https://ls.example/a?b=1&c=2' }],
+  });
+  const a = (url, text) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+  assert.equal(add('See <code>ABC-1</code>'), `See <code>${a('https://site.example/browse/ABC-1', 'ABC-1')}</code>`);
+  assert.equal(
+    add('Lightspeed, XY-77'),
+    `${a('https://ls.example/a?b=1&amp;c=2', 'Lightspeed')}, ${a('https://site.example/browse/XY-77', 'XY-77')}`,
+  );
+  for (const same of ['Step SVC-CFG-12, UTF-8', '<a href="/x">ABC-1</a>', '<pre>echo ABC-1</pre>', '<img alt="ABC-1">'])
+    assert.equal(add(same), same);
+  assert.equal(linker(release)('ABC-1 in Lightspeed'), 'ABC-1 in Lightspeed', 'no address, no link');
 });
 
 test('Confluence links', () => {
@@ -12042,10 +12566,28 @@ export function fmtDate(text) {
   const [y, m, d] = text.slice(0, 10).split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString('en-US', DAY);
 }
-export const fmtTime = (text) =>
-  text
-    ? new Date(text).toLocaleString('en-US', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })
-    : '';
+const TIME = { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' };
+/** timeZone: the one of the runbook. Without it, the zone of this computer. */
+export const fmtTime = (text, timeZone) => (text ? new Date(text).toLocaleString('en-US', { ...TIME, timeZone }) : '');
+/** The change window is typed in the zone of the runbook, so it is shown as typed, with the name of the zone. */
+export function fmtWindow({ windowStart, windowEnd, timeZone }) {
+  if (!windowStart) return '';
+  const zone = new Date(windowStart).toLocaleString('en-US', { timeZone, timeZoneName: 'short' }).split(' ').at(-1);
+  return `${[windowStart, windowEnd]
+    .filter(Boolean)
+    .map((x) => fmtTime(x))
+    .join(' to ')} ${zone}`;
+}
+/** A Jira ticket as a link, when the address of Jira is set. */
+export function Ticket({ id }) {
+  const { status } = useApp();
+  if (!id || !status.jiraAddress) return id || null;
+  return (
+    <a href={`${status.jiraAddress}/browse/${encodeURIComponent(id)}`} target="_blank" rel="noreferrer">
+      {id}
+    </a>
+  );
+}
 
 // ---- Display parts
 const STATUS_KIND = {
@@ -12159,7 +12701,7 @@ export function Html({ html }) {
   const [copied, setCopied] = useState(null);
   const copy = async (e) => {
     const code = e.target.closest('pre, code');
-    if (!code || getSelection().toString()) return;
+    if (!code || e.target.closest('a') || getSelection().toString()) return;
     await navigator.clipboard?.writeText(code.textContent);
     setCopied(code.textContent.slice(0, 40));
     setTimeout(() => setCopied(null), 1500);
@@ -12415,11 +12957,271 @@ function App() {
 setTheme(getTheme());
 createRoot(document.getElementById('root')).render(<App />);
 
+/web/src/quick-finish.jsx
+// Finishing work with few clicks: a whole stage, some chosen parts, or everything. Every click can be undone.
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, Undo2 } from 'lucide-react';
+import { Field, Note, Section, State, StepIcon, fmtTime, formValues, useApp } from './lib.jsx';
+
+const isOpen = (status) => ['todo', 'doing'].includes(status);
+const isOpenResult = (status) => ['none', 'running'].includes(status);
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** The result that belongs to a phase: "uat.x" is x in UAT, "deploy.x" is x in PROD. */
+export function resultsOf(phase) {
+  const [kind, targetId] = phase.id.split(/\.(.*)/);
+  const env = { uat: 'UAT', deploy: 'PROD' }[kind];
+  return env ? [{ targetId, env }] : [];
+}
+
+/** One line of the list. phase and result are both optional. */
+function lineOf(rb, label, phase, result) {
+  const steps = phase?.steps || [];
+  const deployment = result && rb.matrix[result.targetId][result.env];
+  const openSteps = steps.filter((s) => isOpen(s.status)).length;
+  const failed = steps.some((s) => s.status === 'failed') || ['failed', 'rolled-back'].includes(deployment?.status);
+  const open = openSteps > 0 || (!!deployment && isOpenResult(deployment.status));
+  return {
+    key: `${phase?.id || ''}/${result?.env || ''}/${result?.targetId || ''}`,
+    label,
+    phases: phase ? [phase.id] : [],
+    results: result ? [result] : [],
+    open,
+    status: failed ? 'failed' : open ? (openSteps < steps.length ? 'doing' : 'todo') : 'done',
+    about: [
+      steps.length && `${steps.length - openSteps} of ${plural(steps.length, 'step')}`,
+      deployment && deployment.status !== 'none' && deployment.statusLabel,
+    ]
+      .filter(Boolean)
+      .join(', '),
+  };
+}
+
+/** The runbook as a few stages, in the order of the work. */
+function stagesOf(rb) {
+  const phase = (id) => rb.phases.find((p) => p.id === id);
+  const lines = (when) => rb.phases.filter((p) => p.when === when).map((p) => lineOf(rb, p.title, p));
+  const deployed = (env, prefix) =>
+    rb.release.targets.map((t) => lineOf(rb, t.name, prefix && phase(`${prefix}.${t.id}`), { targetId: t.id, env }));
+  const isEarly = (line) => !/^(uat\.|go\/)/.test(line.key);
+  return [
+    { id: 'checks', title: 'Checks and settings before the deployment', lines: lines('before').filter(isEarly) },
+    { id: 'DEV', title: 'DEV deployment', env: true, lines: deployed('DEV') },
+    { id: 'UAT', title: 'UAT deployment', env: true, lines: deployed('UAT', 'uat') },
+    { id: 'go', title: 'Go or no-go', lines: phase('go') ? [lineOf(rb, 'Go or no-go', phase('go'))] : [] },
+    { id: 'PROD', title: 'PROD deployment', env: true, lines: deployed('PROD', 'deploy') },
+    { id: 'COB', title: 'COB deployment', env: true, lines: deployed('COB') },
+    { id: 'after', title: 'Checks after the deployment', lines: lines('after') },
+  ].filter((s) => s.lines.length);
+}
+
+/** Returns finish(work) and the small window it needs when the change number is still missing. */
+export function useFinish(rb, act) {
+  const { message, say } = useApp();
+  const [waiting, setWaiting] = useState(null); // work that waits for the change number
+  const dialog = useRef();
+  useEffect(() => {
+    if (waiting) dialog.current.showModal();
+  }, [waiting]);
+
+  const finish = async (work, changeNumber) => {
+    const needsNumber = work.results?.some(
+      (r) => ['PROD', 'COB'].includes(r.env) && isOpenResult(rb.matrix[r.targetId][r.env].status),
+    );
+    if (needsNumber && !rb.release.changeNumber && !changeNumber) {
+      say('');
+      setWaiting(work);
+      return undefined;
+    }
+    const next = await act('POST', '/finish', { ...work, changeNumber }, 'Done. You can undo this.');
+    if (next) setWaiting(null);
+    return next;
+  };
+  const askNumber = waiting && (
+    <dialog ref={dialog} onClose={() => setWaiting(null)}>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          finish(waiting, formValues(e.currentTarget).changeNumber);
+        }}
+      >
+        <h2>Change number</h2>
+        <p>A PROD or COB deployment is recorded with its change number. You enter it only once.</p>
+        {message?.kind === 'bad' && <Note kind="bad">{message.text}</Note>}
+        <Field label="Change number">
+          <input name="changeNumber" placeholder="CHG0012345" required />
+        </Field>
+        <div className="row">
+          <button className="primary">Save and mark successful</button>
+          <button type="button" onClick={() => setWaiting(null)}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+  return [finish, askNumber];
+}
+
+export function UndoLast({ rb, act }) {
+  const last = rb.lastFinish;
+  if (!last) return null;
+  const what = [
+    last.steps.length && plural(last.steps.length, 'step'),
+    last.results.length && plural(last.results.length, 'deployment'),
+  ].filter(Boolean);
+  return (
+    <div className="row small undo noprint">
+      <span className="muted">
+        Last click: {what.join(' and ')} finished by {last.by}, {fmtTime(last.at, rb.release.timeZone)}
+      </span>
+      <button className="plain" onClick={() => act('POST', '/finish/undo', {}, 'Undone')}>
+        <Undo2 size={16} aria-hidden="true" />
+        Undo
+      </button>
+    </div>
+  );
+}
+
+const together = (lines) => ({
+  phases: lines.flatMap((l) => l.phases),
+  results: lines.flatMap((l) => l.results),
+});
+
+export function QuickFinish({ rb, act, open }) {
+  const [chosen, setChosen] = useState([]); // keys of lines
+  const [shown, setShown] = useState([]); // ids of stages that show their lines
+  const [finish, askNumber] = useFinish(rb, act);
+  const stages = stagesOf(rb);
+  const allOpen = stages.flatMap((s) => s.lines).filter((l) => l.open);
+  const selected = allOpen.filter((l) => chosen.includes(l.key));
+
+  const choose = (lines, on) => {
+    const keys = lines.filter((l) => l.open).map((l) => l.key);
+    setChosen((old) => [...old.filter((k) => !keys.includes(k)), ...(on ? keys : [])]);
+  };
+  const finishLines = async (lines) => {
+    if (await finish(together(lines.filter((l) => l.open)))) setChosen([]);
+  };
+  const toggle = (id) => setShown((old) => (old.includes(id) ? old.filter((x) => x !== id) : [...old, id]));
+
+  return (
+    <Section
+      title="Quick finish"
+      about="One click finishes a whole stage. Open a stage to do one service, or tick several and finish them together."
+      className="section quick noprint"
+      actions={
+        selected.length ? (
+          <div className="row">
+            <button className="plain" onClick={() => setChosen([])}>
+              Clear
+            </button>
+            <button className="primary" onClick={() => finishLines(selected)}>
+              Finish {selected.length} selected
+            </button>
+          </div>
+        ) : (
+          allOpen.length > 0 && <button onClick={() => finishLines(allOpen)}>Finish everything</button>
+        )
+      }
+      flush
+    >
+      <ul>
+        {stages.map((stage) => (
+          <Stage
+            key={stage.id}
+            stage={stage}
+            chosen={chosen}
+            choose={choose}
+            finish={finishLines}
+            isShown={shown.includes(stage.id)}
+            toggle={() => toggle(stage.id)}
+            openPart={open}
+          />
+        ))}
+      </ul>
+      <UndoLast rb={rb} act={act} />
+      {askNumber}
+    </Section>
+  );
+}
+
+/** A tick box that shows a line when only some of its parts are ticked. */
+function Tick({ label, lines, chosen, choose }) {
+  const box = useRef();
+  const open = lines.filter((l) => l.open);
+  const ticked = open.filter((l) => chosen.includes(l.key)).length;
+  useEffect(() => {
+    box.current.indeterminate = ticked > 0 && ticked < open.length;
+  });
+  return (
+    <input
+      ref={box}
+      type="checkbox"
+      aria-label={`Select ${label}`}
+      disabled={!open.length}
+      checked={open.length > 0 && ticked === open.length}
+      onChange={(e) => choose(lines, e.target.checked)}
+    />
+  );
+}
+
+function Stage({ stage, chosen, choose, finish, isShown, toggle, openPart }) {
+  const { lines, title, env } = stage;
+  const left = lines.filter((l) => l.open).length;
+  const failed = lines.some((l) => l.status === 'failed');
+  const status = failed ? 'failed' : !left ? 'done' : lines.some((l) => l.status !== 'todo') ? 'doing' : 'todo';
+  const Arrow = isShown ? ChevronDown : ChevronRight;
+  const verb = env ? 'successful' : 'done';
+  return (
+    <li>
+      <div className="stage">
+        <Tick label={title} lines={lines} chosen={chosen} choose={choose} />
+        <button className="name" aria-expanded={isShown} onClick={toggle}>
+          <Arrow size={16} aria-hidden="true" />
+          <StepIcon status={status} />
+          <b>{title}</b>
+          <span className="small muted">
+            {lines.length - left} of {plural(lines.length, env ? 'service' : 'part')} finished
+          </span>
+        </button>
+        {left > 0 ? (
+          <button onClick={() => finish(lines)}>{lines.length === 1 ? `Mark ${verb}` : `All ${verb}`}</button>
+        ) : (
+          <State id={failed ? 'failed' : 'success'}>{failed ? 'Has a failure' : 'Finished'}</State>
+        )}
+      </div>
+      {isShown && (
+        <ul>
+          {lines.map((line) => (
+            <li key={line.key} className="stage">
+              <Tick label={line.label} lines={[line]} chosen={chosen} choose={choose} />
+              <span className="name">
+                <StepIcon status={line.status} />
+                <span>{line.label}</span>
+                <span className="small muted">{line.about}</span>
+              </span>
+              {line.phases.length > 0 && (
+                <button className="plain" onClick={() => openPart(line.phases[0])}>
+                  See the steps
+                </button>
+              )}
+              {line.open && <button onClick={() => finish([line])}>Mark {verb}</button>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
 /web/src/release-form.jsx
 // Making a release: read it from Jira and Confluence, check it, build the runbook.
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 import { Field, Link, Loaded, Note, Page, Section, Table, api, go, useApp, useLoad } from './lib.jsx';
+import { TimeZoneSelect, myTimeZone } from './time-zone.jsx';
 import { ServicePicker } from './services.jsx';
 
 const NO_SOURCE = {
@@ -12536,7 +13338,10 @@ export function NewRelease() {
     }
   };
   const create = async () => {
-    const rb = await run(() => api('POST', '/runbooks', release), 'Runbook created');
+    const rb = await run(
+      () => api('POST', '/runbooks', { ...release, timeZone: release.timeZone || myTimeZone() }),
+      'Runbook created',
+    );
     if (!rb) return;
     sessionStorage.removeItem(DRAFT);
     go(`/runbooks/${rb.id}`);
@@ -12754,11 +13559,13 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
           <Field label="Release branch">{text('branch')}</Field>
           <Field label="Main deployer">{text('deployer')}</Field>
           <Field label="Secondary deployer">{text('secondDeployer')}</Field>
-          <Field label="Backout owner">{text('backoutOwner')}</Field>
           <Field label="UAT date">{date('uat')}</Field>
           <Field label="PROD date">{date('prod')}</Field>
           <Field label="Change window start">{text('windowStart', { type: 'datetime-local' })}</Field>
           <Field label="Change window end">{text('windowEnd', { type: 'datetime-local' })}</Field>
+          <Field label="Time zone">
+            <TimeZoneSelect value={r.timeZone || myTimeZone()} onChange={(timeZone) => set({ timeZone })} />
+          </Field>
           {r.clusters.map((c, i) => (
             <Field key={i} label={`${c.env} cluster`}>
               <input
@@ -13187,12 +13994,27 @@ export function Releases() {
 /web/src/runbook-overview.jsx
 // The first page of a runbook: what is missing, what is deployed where, and what changes.
 import { useEffect, useRef, useState } from 'react';
-import { Field, Link, SaveInput, Section, State, Table, Note, fmtDate, fmtTime, formValues, useApp } from './lib.jsx';
+import {
+  Field,
+  Link,
+  SaveInput,
+  Section,
+  State,
+  Table,
+  Ticket,
+  Note,
+  fmtDate,
+  fmtTime,
+  formValues,
+  useApp,
+} from './lib.jsx';
+import { TimeZoneSelect } from './time-zone.jsx';
+import { QuickFinish } from './quick-finish.jsx';
 
 const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
 const TYPE = { planned: 'Planned release', hotfix: 'Hotfix', maintenance: 'Maintenance' };
 
-export function Overview({ rb, act, closed, editable }) {
+export function Overview({ rb, act, closed, editable, open }) {
   const r = rb.release;
   return (
     <div className="stack">
@@ -13203,11 +14025,12 @@ export function Overview({ rb, act, closed, editable }) {
         >
           <p>{rb.closure.summary}</p>
           <p className="small">
-            Closed by {rb.closure.by}, {fmtTime(rb.closure.at)}
+            Closed by {rb.closure.by}, {fmtTime(rb.closure.at, r.timeZone)}
           </p>
           {rb.closure.exceptions && <p className="small">Accepted when closing: {rb.closure.exceptions}</p>}
         </Note>
       )}
+      {editable && <QuickFinish rb={rb} act={act} open={open} />}
       {!closed && rb.gaps.length > 0 && <Gaps gaps={rb.gaps} />}
       <Deployments rb={rb} act={act} editable={editable} />
       <Details rb={rb} act={act} editable={editable} />
@@ -13218,7 +14041,9 @@ export function Overview({ rb, act, closed, editable }) {
               <tr key={n}>
                 <td className="mono nowrap">
                   {i.jira.map((key) => (
-                    <div key={key}>{key}</div>
+                    <div key={key}>
+                      <Ticket id={key} />
+                    </div>
                   ))}
                 </td>
                 <td className="prewrap">{i.feature}</td>
@@ -13319,10 +14144,16 @@ function Details({ rb, act, editable }) {
         {edit('changeNumber', 'Change number', { placeholder: 'CHG0012345' })}
         {edit('deployer', 'Main deployer')}
         {edit('secondDeployer', 'Secondary deployer')}
-        {edit('backoutOwner', 'Backout owner')}
         {edit('prod', 'PROD date', { type: 'date' })}
         {edit('windowStart', 'Window start', { type: 'datetime-local' })}
         {edit('windowEnd', 'Window end', { type: 'datetime-local' })}
+        <Field label="Time zone">
+          <TimeZoneSelect
+            disabled={!editable}
+            value={r.timeZone}
+            onChange={(timeZone) => act('PATCH', '', { timeZone })}
+          />
+        </Field>
       </div>
       <dl className="facts">
         {facts.map(([label, value]) => (
@@ -13356,7 +14187,7 @@ function Deployments({ rb, act, editable }) {
                 />
               </td>
               <td>
-                {good ? (
+                {good?.build ? (
                   <>
                     <span className="mono">{good.build}</span>
                     <div className="small muted">
@@ -13379,6 +14210,7 @@ function Deployments({ rb, act, editable }) {
                 <Deployment
                   key={env}
                   target={t}
+                  timeZone={rb.release.timeZone}
                   env={env}
                   result={rb.matrix[t.id][env]}
                   act={act}
@@ -13394,7 +14226,7 @@ function Deployments({ rb, act, editable }) {
 }
 
 /** One cell: the result of one service in one environment. Opens a small form. */
-function Deployment({ target, env, result, act, editable }) {
+function Deployment({ timeZone, target, env, result, act, editable }) {
   const { status, message, say } = useApp();
   const [open, setOpen] = useState(false);
   const dialog = useRef();
@@ -13419,9 +14251,7 @@ function Deployment({ target, env, result, act, editable }) {
       >
         <State id={result.status}>{result.statusLabel}</State>
         {recorded && (
-          <span className="small muted">
-            {result.build}, {fmtTime(result.at)}
-          </span>
+          <span className="small muted">{[result.build, fmtTime(result.at, timeZone)].filter(Boolean).join(', ')}</span>
         )}
         {result.note && <span className="small">{result.note}</span>}
       </button>
@@ -13489,7 +14319,7 @@ export function Signoff({ rb, act, closed, editable }) {
               <li key={u.id}>
                 <b>{u.by}</b>{' '}
                 <span className="small muted">
-                  {u.role}, {fmtTime(u.at)}
+                  {u.role}, {fmtTime(u.at, rb.release.timeZone)}
                 </span>
                 <p className="prewrap">{u.text}</p>
               </li>
@@ -13517,7 +14347,14 @@ export function Signoff({ rb, act, closed, editable }) {
       <Section title="Sign-off" flush>
         <Table columns={['Role', 'Decision', 'Name', 'Comment', ...(editable ? ['Change'] : [])]}>
           {rb.signoffs.map((s) => (
-            <SignoffRow key={s.role} signoff={s} act={act} editable={editable} labels={status.labels.sign} />
+            <SignoffRow
+              key={s.role}
+              timeZone={rb.release.timeZone}
+              signoff={s}
+              act={act}
+              editable={editable}
+              labels={status.labels.sign}
+            />
           ))}
         </Table>
       </Section>
@@ -13527,7 +14364,7 @@ export function Signoff({ rb, act, closed, editable }) {
   );
 }
 
-function SignoffRow({ signoff: s, act, editable, labels }) {
+function SignoffRow({ timeZone, signoff: s, act, editable, labels }) {
   const [comment, setComment] = useState('');
   const decide = async (e) => {
     if (await act('PATCH', `/signoffs/${encodeURIComponent(s.role)}`, { status: e.target.value, comment }, 'Saved'))
@@ -13541,7 +14378,7 @@ function SignoffRow({ signoff: s, act, editable, labels }) {
       </td>
       <td>
         {s.name}
-        {s.at && <div className="small muted">{fmtTime(s.at)}</div>}
+        {s.at && <div className="small muted">{fmtTime(s.at, timeZone)}</div>}
       </td>
       <td>{s.comment}</td>
       {editable && (
@@ -13635,13 +14472,29 @@ function ReopenForm({ send }) {
 // One phase of the runbook as a run sheet. The next step to do is open; the others are one line each.
 import { useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, ImagePlus } from 'lucide-react';
+import { UndoLast, resultsOf, useFinish } from './quick-finish.jsx';
 import { Html, Note, Section, State, StepIcon, Table, fmtTime, useApp } from './lib.jsx';
 
 export const FINISHED = ['done', 'skipped', 'na'];
+const isOpen = (step) => ['todo', 'doing'].includes(step.status);
 const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
 
-export function Phase({ phase, rb, act, editable }) {
+export function Phase({ phase, rb, act, editable, next: nextPhase, open }) {
   const [showAll, setShowAll] = useState(false);
+  const [chosen, setChosen] = useState([]); // keys of steps
+  const [finish, askNumber] = useFinish(rb, act);
+  const results = resultsOf(phase);
+  const canFinish =
+    editable &&
+    (phase.steps.some(isOpen) ||
+      results.some((r) => ['none', 'running'].includes(rb.matrix[r.targetId][r.env].status)));
+  const finishAll = () => finish({ phases: [phase.id], results });
+  const allText = results.length ? `${results[0].env} successful, mark all done` : 'Mark all done';
+  const selected = phase.steps.filter((s) => isOpen(s) && chosen.includes(s.key)).map((s) => s.key);
+  const finishSelected = async () => {
+    if (await finish({ steps: selected })) setChosen([]);
+  };
+  const choose = (key, on) => setChosen((old) => (on ? [...old, key] : old.filter((k) => k !== key)));
   const target = rb.release.targets.find((t) => t.id === phase.targetId);
   const next = phase.steps.find((s) => !FINISHED.includes(s.status));
   const about = {
@@ -13649,7 +14502,7 @@ export function Phase({ phase, rb, act, editable }) {
     during:
       target &&
       `Build ${target.build || 'not entered yet'}. Roll back to ${rb.last[target.id]?.PROD?.build || 'a build that is not recorded yet'}.`,
-    'if-needed': 'Only when the deployment has to be reversed. The backout owner decides.',
+    'if-needed': 'Only when the deployment has to be reversed. The main deployer decides.',
   }[phase.when];
   return (
     <section className="phase stack">
@@ -13658,10 +14511,30 @@ export function Phase({ phase, rb, act, editable }) {
           <h2>{phase.title}</h2>
           {about && <p className="muted">{about}</p>}
         </div>
-        <button className="plain noprint" onClick={() => setShowAll(!showAll)}>
-          {showAll ? 'Show only the next step' : 'Show all steps in full'}
-        </button>
+        <div className="row noprint">
+          <button className="plain" onClick={() => setShowAll(!showAll)}>
+            {showAll ? 'Show only the next step' : 'Show all steps in full'}
+          </button>
+          {selected.length > 0 ? (
+            <>
+              <button className="plain" onClick={() => setChosen([])}>
+                Clear
+              </button>
+              <button className="primary" onClick={finishSelected}>
+                Mark {selected.length} selected done
+              </button>
+            </>
+          ) : (
+            canFinish && (
+              <button className="primary" onClick={finishAll}>
+                {allText}
+              </button>
+            )
+          )}
+        </div>
       </header>
+      {editable && <UndoLast rb={rb} act={act} />}
+      {askNumber}
       {phase.manual && (
         <Note kind="warn">This service is deployed by hand. Check that these steps fit it before you start.</Note>
       )}
@@ -13695,8 +14568,11 @@ export function Phase({ phase, rb, act, editable }) {
           <Step
             key={s.key}
             step={s}
+            timeZone={rb.release.timeZone}
             act={act}
             editable={editable}
+            chosen={chosen.includes(s.key)}
+            choose={choose}
             isNext={s === next && phase.when !== 'if-needed'}
             openAtFirst={showAll || s === next}
             suffix={phase.id === 'close' ? rb.release.targets.find((t) => t.id === s.targetId)?.name : ''}
@@ -13718,6 +14594,16 @@ export function Phase({ phase, rb, act, editable }) {
             ))}
           </div>
         </details>
+      )}
+      {nextPhase && (
+        <div className="row noprint">
+          {canFinish && phase.when !== 'if-needed' && (
+            <button className="primary" onClick={async () => (await finishAll()) && open(nextPhase.id)}>
+              {allText}, then go to the next part
+            </button>
+          )}
+          <button onClick={() => open(nextPhase.id)}>Next: {nextPhase.title}</button>
+        </div>
       )}
     </section>
   );
@@ -13796,7 +14682,7 @@ function StepText({ step: s }) {
   );
 }
 
-function Step({ step: s, act, editable, isNext, openAtFirst, suffix }) {
+function Step({ step: s, timeZone, act, editable, chosen, choose, isNext, openAtFirst, suffix }) {
   const { status, say } = useApp();
   const [toggled, setToggled] = useState(null); // null: follow openAtFirst
   const [draft, setDraft] = useState(null); // a comment that is not saved yet
@@ -13830,19 +14716,39 @@ function Step({ step: s, act, editable, isNext, openAtFirst, suffix }) {
     <li
       className={`step ${finished ? 'finished' : ''} ${isNext ? 'next' : ''} ${s.status === 'failed' ? 'failed' : ''}`}
     >
-      <button className="line" aria-expanded={open} onClick={() => setToggled(!open)}>
-        <StepIcon status={s.status} />
-        <span className="mono id">{s.id}</span>
-        <span className="name">
-          {s.title}
-          {suffix && `: ${suffix}`}
-        </span>
-        {s.tbd && <State kind="warn">{s.missing ? 'No document' : 'Has TBD'}</State>}
-        <span className="small muted who">
-          {s.status !== 'todo' && [status.labels.step[s.status], s.by, fmtTime(s.at)].filter(Boolean).join(', ')}
-        </span>
-        <Arrow size={16} aria-hidden="true" className="noprint" />
-      </button>
+      <div className="with-tick">
+        {editable && (
+          <input
+            type="checkbox"
+            className="noprint"
+            aria-label={`Select ${s.id} ${s.title}`}
+            disabled={!isOpen(s)}
+            checked={chosen && isOpen(s)}
+            onChange={(e) => choose(s.key, e.target.checked)}
+          />
+        )}
+        <button className="line" aria-expanded={open} onClick={() => setToggled(!open)}>
+          <StepIcon status={s.status} />
+          <span className="mono id">{s.id}</span>
+          <span className="name">
+            {s.title}
+            {suffix && `: ${suffix}`}
+          </span>
+          {s.tbd && <State kind="warn">{s.missing ? 'No document' : 'Has TBD'}</State>}
+          {s.status !== 'todo' && (
+            <span className={`signed ${s.status}`}>
+              {[
+                status.labels.step[s.status],
+                s.by && `${s.status === 'done' ? 'signed off' : 'recorded'} by ${s.by}`,
+                fmtTime(s.at, timeZone),
+              ]
+                .filter(Boolean)
+                .join(', ')}
+            </span>
+          )}
+          <Arrow size={16} aria-hidden="true" className="noprint" />
+        </button>
+      </div>
       {open && (
         <div className="content">
           <StepText step={s} />
@@ -13903,9 +14809,11 @@ import {
   Section,
   State,
   StepIcon,
+  Ticket,
   api,
   fmtDate,
   fmtTime,
+  fmtWindow,
   go,
   useApp,
   useLoad,
@@ -13945,16 +14853,7 @@ export function Runbook({ id }) {
 
         const chosen = () => {
           if (phase) {
-            return (
-              <div className="stack">
-                <Phase key={phase.id} phase={phase} {...shared} />
-                {next && (
-                  <div className="noprint">
-                    <button onClick={() => open(next.id)}>Next: {next.title}</button>
-                  </div>
-                )}
-              </div>
-            );
+            return <Phase key={phase.id} phase={phase} next={next} open={open} {...shared} />;
           }
           if (part === 'signoff') return <Signoff {...shared} />;
           if (part === 'activity') return <Activity rb={rb} />;
@@ -14000,7 +14899,11 @@ function RunbookHeader({ rb, act, closed, editable }) {
     <header className="runbook-head">
       <div className="title">
         <div>
-          <p className="small muted">{[rb.number, r.jiraKey].filter(Boolean).join(' | ')}</p>
+          <p className="small muted">
+            {rb.number}
+            {r.jiraKey && ' | '}
+            <Ticket id={r.jiraKey} />
+          </p>
           <h1>{r.title}</h1>
         </div>
         <div className="row noprint">
@@ -14041,12 +14944,9 @@ function RunbookHeader({ rb, act, closed, editable }) {
           )}
         </Fact>
         <Fact label="Change number">{r.changeNumber && <span className="mono">{r.changeNumber}</span>}</Fact>
-        <Fact label="Change window">
-          {r.windowStart ? `${fmtTime(r.windowStart)} to ${fmtTime(r.windowEnd)}` : fmtDate(r.dates.prod)}
-        </Fact>
+        <Fact label="Change window">{fmtWindow(r) || fmtDate(r.dates.prod)}</Fact>
         <Fact label="Main deployer">{r.deployer}</Fact>
         <Fact label="Secondary deployer">{r.secondDeployer}</Fact>
-        <Fact label="Backout owner">{r.backoutOwner}</Fact>
         <Fact label="Steps finished">
           <progress value={done} max={total || 1} aria-hidden="true" />{' '}
           <span className="num">
@@ -14130,7 +15030,7 @@ const Activity = ({ rb }) => (
       <tbody>
         {[...rb.log].reverse().map((l, i) => (
           <tr key={i}>
-            <td className="nowrap">{fmtTime(l.at)}</td>
+            <td className="nowrap">{fmtTime(l.at, rb.release.timeZone)}</td>
             <td>{l.by}</td>
             <td>{l.text}</td>
           </tr>
@@ -14486,9 +15386,6 @@ function Defaults() {
                 <Field label="OpenShift namespace" hint="Fills <NAMESPACE> in commands">
                   <input name="namespace" defaultValue={s.namespace} />
                 </Field>
-                <Field label="Usual backout owner">
-                  <input name="backoutOwner" defaultValue={s.backoutOwner} />
-                </Field>
                 <Field label="Process owner">
                   <input name="processOwner" defaultValue={s.processOwner} />
                 </Field>
@@ -14690,6 +15587,7 @@ export function SignIn({ me, onSignedIn }) {
 :root {
   color-scheme: light;
   --text: 'Red Hat Text Variable', 'Segoe UI', Arial, sans-serif;
+  --label: Bahnschrift, 'Red Hat Text Variable', sans-serif;
   --mono: 'Red Hat Mono Variable', Consolas, monospace;
 
   --page: light-dark(#eef2f7, #1b2433);
@@ -15822,6 +16720,65 @@ dialog::backdrop {
   background: rgb(0 0 0 / 0.45);
 }
 
+/* Quick finish: a line for each stage, and under it a line for each service. */
+.quick ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.quick li + li {
+  border-top: 1px solid var(--line);
+}
+.quick li > ul {
+  border-top: 1px solid var(--line);
+  background: var(--band);
+}
+.stage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 16px;
+}
+.quick li > ul .stage {
+  padding-left: 46px;
+}
+.stage .name {
+  flex: 1;
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-weight: 400;
+  text-align: left;
+}
+.stage input,
+.with-tick > input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+.undo {
+  justify-content: flex-end;
+}
+.quick .undo {
+  padding: 4px 16px;
+  border-top: 1px solid var(--line);
+}
+.with-tick {
+  display: flex;
+  align-items: flex-start;
+}
+.with-tick > input {
+  margin: 13px 3px 0 14px;
+}
+
 .phase-head {
   display: flex;
   justify-content: space-between;
@@ -15904,8 +16861,32 @@ dialog::backdrop {
 }
 .details dt {
   color: var(--quiet);
+  font: 0.8125rem/1.6 var(--label);
+}
+/* The result of a step: what, who and when. */
+.signed {
+  padding: 1px 10px;
+  border-left: 3px solid var(--quiet);
+  border-radius: var(--round-small);
+  background: var(--band);
+  color: var(--quiet);
   font-size: var(--small);
-  padding-top: 1px;
+  font-weight: 600;
+}
+.signed.done {
+  border-color: var(--good);
+  background: var(--good-band);
+  color: var(--good);
+}
+.signed.failed {
+  border-color: var(--bad);
+  background: var(--bad-band);
+  color: var(--bad);
+}
+.signed.skipped {
+  border-color: var(--warn);
+  background: var(--warn-band);
+  color: var(--warn);
 }
 .result {
   display: flex;
@@ -16266,6 +17247,51 @@ td.decide select {
   .phase {
     break-before: page;
   }
+}
+
+/web/src/time-zone.jsx
+// Choosing the time zone of a runbook. The last choice is kept for the next one.
+const KEPT = 'runbook-time-zone';
+const COMMON = [
+  ['America/Chicago', 'Central time (Dallas, Chicago)'],
+  ['America/New_York', 'Eastern time (New York)'],
+  ['America/Denver', 'Mountain time (Denver)'],
+  ['America/Phoenix', 'Arizona (Phoenix)'],
+  ['America/Los_Angeles', 'Pacific time (Los Angeles)'],
+];
+const others = Intl.supportedValuesOf('timeZone').filter((zone) => !COMMON.some(([id]) => id === zone));
+
+/** The last choice, or the zone of this computer. */
+export const myTimeZone = () => localStorage.getItem(KEPT) || Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+export function TimeZoneSelect({ value, onChange, ...rest }) {
+  const known = COMMON.some(([id]) => id === value) || others.includes(value);
+  return (
+    <select
+      {...rest}
+      value={value}
+      onChange={(e) => {
+        localStorage.setItem(KEPT, e.target.value);
+        onChange(e.target.value);
+      }}
+    >
+      {!known && <option value={value}>{value}</option>}
+      <optgroup label="United States">
+        {COMMON.map(([id, label]) => (
+          <option key={id} value={id}>
+            {label}
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="All time zones">
+        {others.map((id) => (
+          <option key={id} value={id}>
+            {id.replaceAll('_', ' ')}
+          </option>
+        ))}
+      </optgroup>
+    </select>
+  );
 }
 
 /web/src/usage.jsx

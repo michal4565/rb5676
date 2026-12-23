@@ -78,14 +78,14 @@ Starter text. Upload your own Word document with the same name to replace it. Co
 - Where: Terminal, cluster of the environment
 - Do: Find the ConfigMap: `oc get configmap -n <NAMESPACE> | grep <SERVICE_NAME>`. Its name can end in a number (a Helm counter). Then run `oc get configmap <CONFIGMAP_NAME> -n <NAMESPACE> -o yaml` and find `<NAME>`. Never print a secret.
 - Expected: The value matches the variable table for that environment.
-- If not: Stop. Compare with the files. Tell the backout owner.
+- If not: Stop. Compare with the files. Tell the main deployer.
 - Evidence: Screenshot of that line.
 
 ### STEP SVC-CFG-11 — Check the pods use the new value
 - Meta: v1 | Last tested: not tested | CHG tag: post-check
 - Do: If the RFP says Restart Required: Yes, check that the pods were restarted after the deploy (`oc get pods -n <NAMESPACE>`, AGE). Then check the feature that uses the setting.
 - Expected: Pods are new, the feature works.
-- If not: A ConfigMap change alone may not restart the pods (OI-130). Ask the process owner. Do not restart a PROD pod without the backout owner.
+- If not: A ConfigMap change alone may not restart the pods (OI-130). Ask the process owner. Do not restart a PROD pod without the main deployer.
 
 ### STEP SVC-CFG-12 — Remove old variables (types D and E), after success only
 - Meta: v1 | Last tested: not tested | CHG tag: implementation

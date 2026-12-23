@@ -6,7 +6,7 @@ Starter text. Upload your own Word document with the same name to replace it. No
 ### STEP RB-01 — Decide
 - Meta: v1 | Last tested: not tested | CHG tag: none
 - When: Pods do not become healthy, or a main function does not work.
-- Do: Tell `<BACKOUT_OWNER>` what fails. The backout owner decides. Latest time to decide: TBD
+- Do: Tell `<DEPLOYER>` what fails. The main deployer decides. Latest time to decide: TBD
 - Expected: The decision is recorded in this runbook.
 - If not: Keep checking and tell the team.
 

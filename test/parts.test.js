@@ -11,7 +11,9 @@ import { pageFromText, pageRef, readPage, normDates, sliceByText } from '../serv
 import { emailFromName } from '../server/sources/jira-email.js';
 import { normaliseIssue } from '../server/sources/jira.js';
 import { dashboardOf, lastMonths } from '../server/routes/dashboard.js';
-import { dateText, outlineOf } from '../server/runbook/outline.js';
+import { outlineOf } from '../server/runbook/outline.js';
+import { linker } from '../server/runbook/links.js';
+import { dateText, dayIn, momentText, timeZoneOrEmpty, windowText } from '../server/time.js';
 import { buildDraft, extractPlugins, readFlags } from '../server/runbook/analyse.js';
 import { DEFAULT_CATALOG as catalog, DEFAULT_SETTINGS as settings, matchName } from '../server/catalog.js';
 import { stepDoc, numberedDoc, pageStorage, issues, rfp, SHA } from './fixtures.js';
@@ -215,7 +217,8 @@ test('the finished runbook has numbered sections, and steps link to each other',
   assert.equal(first.parts[0][1], '<pre><code>$ oc get pods</code></pre>');
   assert.equal(second.parts[0][1], 'Go to step RB-01.', 'a step that is not written has no place to link to');
   assert.equal(sections[3].blocks[1].parts[0][1], 'See <a href="#step-3-1">step 3.1</a>, not PRE-010');
-  assert.deepEqual(sections[1].blocks[0].rows[0], ['Vault secrets', 'Yes', 'A']);
+  assert.deepEqual(sections[1].changes[0], ['Vault secrets', 'Yes', ['A']], 'no link when there are no steps to go to');
+  assert.deepEqual(sections[1].changes[2], ['Database', 'No', []]);
   assert.deepEqual(
     sections[5].blocks[0].rows.map((r) => [r[0].href, r[1]]),
     [
@@ -258,6 +261,36 @@ test('the dashboard counts releases and services by month', () => {
       ['b', 0, 1],
     ],
   );
+});
+
+test('times are shown in the time zone of the runbook', () => {
+  const plain = (text) => text.replace(/\s/g, ' ');
+  const zone = 'America/Chicago';
+  assert.equal(plain(momentText('2026-12-30T01:10:00Z', zone)), 'Dec 29, 2026, 7:10 PM CST');
+  assert.equal(plain(momentText('2026-07-01T01:10:00Z', zone)), 'Jun 30, 2026, 8:10 PM CDT');
+  assert.equal(
+    plain(windowText('2026-12-29T18:00', '2026-12-29T22:00', zone)),
+    'Dec 29, 2026, 6:00 PM to 10:00 PM CST',
+  );
+  assert.equal(dayIn('2027-01-01T02:00:00Z', zone), '2026-12-31');
+  assert.deepEqual([timeZoneOrEmpty('Dallas'), timeZoneOrEmpty(zone)], ['', zone]);
+});
+
+test('tickets and tools in a step become links', () => {
+  const release = { jiraKey: 'ABC-1', targets: [], items: [{ jira: ['XY-2'] }] };
+  const add = linker(release, {
+    jiraBase: 'https://site.example',
+    tools: [{ pattern: '\\blight ?speed\\b', url: 'https://ls.example/a?b=1&c=2' }],
+  });
+  const a = (url, text) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+  assert.equal(add('See <code>ABC-1</code>'), `See <code>${a('https://site.example/browse/ABC-1', 'ABC-1')}</code>`);
+  assert.equal(
+    add('Lightspeed, XY-77'),
+    `${a('https://ls.example/a?b=1&amp;c=2', 'Lightspeed')}, ${a('https://site.example/browse/XY-77', 'XY-77')}`,
+  );
+  for (const same of ['Step SVC-CFG-12, UTF-8', '<a href="/x">ABC-1</a>', '<pre>echo ABC-1</pre>', '<img alt="ABC-1">'])
+    assert.equal(add(same), same);
+  assert.equal(linker(release)('ABC-1 in Lightspeed'), 'ABC-1 in Lightspeed', 'no address, no link');
 });
 
 test('Confluence links', () => {

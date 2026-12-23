@@ -23,7 +23,7 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 
 1. **Sign-in**: fill in the LDAP lines in `.env`. See [docs/LDAP-LOGIN.md](docs/LDAP-LOGIN.md).
 2. **Procedures**: upload your Word files. See [docs/WORD-DOCUMENTS.md](docs/WORD-DOCUMENTS.md).
-3. **Settings**: enter the namespace, the backout owner and the missing service details.
+3. **Settings**: enter the namespace and the missing service details.
 4. **Deployment history**: add the build that runs in PROD today for each service. Without it, a runbook cannot name the build to roll back to.
 5. **Jira and Confluence**: add the addresses and tokens to `.env`, restart, then choose **Test the connections** under Settings.
 
@@ -39,6 +39,17 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 4. Work through the steps. Record each deployment in the table on the Overview.
 5. Developers and platform engineers add updates. Then sign off and close it.
 
+## Finish with few clicks
+
+The top of every runbook has **Quick finish**, with one line for each stage: checks, DEV, UAT, go or no-go, PROD, COB, and the checks after the deployment.
+
+- **All done** or **All successful** finishes the whole stage. It marks the steps and records the result of each service.
+- Open a stage to finish one service, or tick several and choose **Finish selected**. **Finish everything** does all stages.
+- Inside a part, tick some steps, or choose **Mark all done**. You can still go through the steps one by one.
+- **Undo** takes the last click back.
+
+A failed step or deployment is never changed by these buttons. PROD and COB ask for the change number once. Sign-offs stay with each person.
+
 ## The Dashboard
 
 **Dashboard** shows the PROD deployments of the last 6, 12 or 24 months: every service month by month in 3D (drag to turn it, or choose **Table**), releases in each month, the most deployed services, and the next releases. There is nothing to fill in. It uses the results recorded in the runbooks and in **Deployment history**.
@@ -48,10 +59,14 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 Open a runbook and choose **Download Word**, **Save as PDF** or **Download HTML**. All three have the same content:
 
 1. Change number, type of deployment, builds, main and secondary deployer, dates.
-2. Contents. Every line is a link, and every section ends with **Back to top**.
+2. Contents. It says yes or no for Vault, configuration and database, with a link to the steps. Every line is a link, and every section ends with **Back to top**.
 3. What is being deployed, and whether Vault, configuration or the database changes.
 4. The steps in order: before the window, during it, testing after it, and rollback.
 5. Sign-offs, and at the very end every Jira ticket with its link.
+
+Every finished step shows its result, who signed it off and when, in the time zone of the runbook. Choose the **Time zone** under Release details. A new runbook starts with the zone of your computer.
+
+Jira tickets are links when `JIRA_BASE` is set. Lightspeed, Harness and ServiceNow are links when `RUNBOOK_LIGHTSPEED_URL`, `RUNBOOK_HARNESS_URL` and `RUNBOOK_SERVICENOW_URL` are set in `.env`.
 
 **Save as PDF** opens the print window of the browser: choose "Save as PDF" as the printer. The names of your Word procedures and the list of missing things are only in the app, not in the file.
 

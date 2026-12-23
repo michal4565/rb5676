@@ -71,6 +71,7 @@ const fake = http
       JIRA_PAT: 'x',
       CONF_BASE: f,
       CONF_PAT: 'x',
+      RUNBOOK_LIGHTSPEED_URL: 'https://lightspeed.example.com',
     });
     const store = await new Store(config).open();
     await seed(store, config);

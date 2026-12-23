@@ -8,7 +8,7 @@ Starter text. Upload your own Word document with the same name to replace it. It
 - Where: PROD and COB clusters
 - Do: Run `oc get pods -n <NAMESPACE>`. Compare it with the list from before the deployment.
 - Expected: No pod is failing or restarting.
-- If not: Tell `<BACKOUT_OWNER>`.
+- If not: Tell `<DEPLOYER>`.
 - Evidence: Screenshot of the pod list.
 
 ### STEP POST-02 — Test the portal

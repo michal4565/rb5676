@@ -4,7 +4,7 @@ import { fail, now, oneOf } from '../helpers.js';
 import { checkDocs } from '../documents/checks.js';
 import { importDocument } from '../documents/import.js';
 import { ROLES } from '../documents/roles.js';
-import { loadDocumentsFolder } from '../seed.js';
+import { loadDocumentsFolder } from '../documents/folder.js';
 import { who } from '../auth/routes.js';
 
 const MB = 1024 * 1024;
@@ -17,7 +17,7 @@ const brief = ({ html, steps, notes, ...d }) => ({
   pictures: (html.match(/<img /g) || []).length,
 });
 
-export function addDocumentRoutes(api, { store, config, activity }) {
+export function addDocumentRoutes(api, { store, config, activity, documentsChanged }) {
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 40 * MB, files: 20 } });
 
   const overview = () => {
@@ -30,6 +30,7 @@ export function addDocumentRoutes(api, { store, config, activity }) {
   api.post('/documents/check', async (req, res) => {
     who(req);
     await loadDocumentsFolder(store, config);
+    await documentsChanged();
     res.json(overview());
   });
 
@@ -76,6 +77,7 @@ export function addDocumentRoutes(api, { store, config, activity }) {
         });
       }
     }
+    await documentsChanged();
     res.json(results);
   });
 
@@ -88,6 +90,7 @@ export function addDocumentRoutes(api, { store, config, activity }) {
     });
     const what = archived ? `Stopped using ${doc.name}` : `${doc.name} is now used for ${ROLES[doc.role]}`;
     activity.record(req.user, 'procedure', what, `/documents/${doc.id}`);
+    await documentsChanged();
     res.json(brief(doc));
   });
 

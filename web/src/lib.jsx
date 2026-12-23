@@ -119,10 +119,28 @@ export function fmtDate(text) {
   const [y, m, d] = text.slice(0, 10).split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString('en-US', DAY);
 }
-export const fmtTime = (text) =>
-  text
-    ? new Date(text).toLocaleString('en-US', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' })
-    : '';
+const TIME = { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit' };
+/** timeZone: the one of the runbook. Without it, the zone of this computer. */
+export const fmtTime = (text, timeZone) => (text ? new Date(text).toLocaleString('en-US', { ...TIME, timeZone }) : '');
+/** The change window is typed in the zone of the runbook, so it is shown as typed, with the name of the zone. */
+export function fmtWindow({ windowStart, windowEnd, timeZone }) {
+  if (!windowStart) return '';
+  const zone = new Date(windowStart).toLocaleString('en-US', { timeZone, timeZoneName: 'short' }).split(' ').at(-1);
+  return `${[windowStart, windowEnd]
+    .filter(Boolean)
+    .map((x) => fmtTime(x))
+    .join(' to ')} ${zone}`;
+}
+/** A Jira ticket as a link, when the address of Jira is set. */
+export function Ticket({ id }) {
+  const { status } = useApp();
+  if (!id || !status.jiraAddress) return id || null;
+  return (
+    <a href={`${status.jiraAddress}/browse/${encodeURIComponent(id)}`} target="_blank" rel="noreferrer">
+      {id}
+    </a>
+  );
+}
 
 // ---- Display parts
 const STATUS_KIND = {
@@ -236,7 +254,7 @@ export function Html({ html }) {
   const [copied, setCopied] = useState(null);
   const copy = async (e) => {
     const code = e.target.closest('pre, code');
-    if (!code || getSelection().toString()) return;
+    if (!code || e.target.closest('a') || getSelection().toString()) return;
     await navigator.clipboard?.writeText(code.textContent);
     setCopied(code.textContent.slice(0, 40));
     setTimeout(() => setCopied(null), 1500);

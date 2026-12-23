@@ -38,7 +38,7 @@ Starter text. Upload your own Word document with the same name to replace it. It
 - Where: PROD cluster
 - Do: Run `oc get pods -n <NAMESPACE> | grep <DEPLOYMENT_NAME>`.
 - Expected: The new pods are ready and are not restarting.
-- If not: Tell `<BACKOUT_OWNER>`.
+- If not: Tell `<DEPLOYER>`.
 - Evidence: Screenshot of the pods.
 
 ### STEP SVC-DEP-06 — Deploy and check COB
@@ -46,4 +46,4 @@ Starter text. Upload your own Word document with the same name to replace it. It
 - Where: Harness and the COB cluster
 - Do: Repeat the last two steps for COB with the same build.
 - Expected: The pods in COB are ready.
-- If not: Tell `<BACKOUT_OWNER>`.
+- If not: Tell `<DEPLOYER>`.

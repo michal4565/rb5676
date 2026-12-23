@@ -97,9 +97,6 @@ function Defaults() {
                 <Field label="OpenShift namespace" hint="Fills <NAMESPACE> in commands">
                   <input name="namespace" defaultValue={s.namespace} />
                 </Field>
-                <Field label="Usual backout owner">
-                  <input name="backoutOwner" defaultValue={s.backoutOwner} />
-                </Field>
                 <Field label="Process owner">
                   <input name="processOwner" defaultValue={s.processOwner} />
                 </Field>

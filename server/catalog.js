@@ -57,7 +57,6 @@ export const DEFAULT_CATALOG = [
 export const DEFAULT_SETTINGS = {
   namespace: '',
   processOwner: '',
-  backoutOwner: '',
   environments: ['DEV', 'UAT', 'PROD', 'COB'],
   signoffs: ['Developer', 'QA', 'Platform engineer', 'Release owner'],
   deployOrder: 'services-first',

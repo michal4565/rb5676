@@ -48,7 +48,7 @@ Starter text. Upload your own Word document with the same name to replace it. It
 - Where: PROD cluster
 - Do: Run `oc get pods -n <NAMESPACE> -w | grep <DEPLOYMENT_NAME>`.
 - Expected: All 3 new pods are ready in about 20 to 30 minutes. Old pods serve users until then.
-- If not: Tell `<BACKOUT_OWNER>` and decide on a rollback.
+- If not: Tell `<DEPLOYER>` and decide on a rollback.
 - Evidence: Screenshot of the pods.
 
 ### STEP DEP-07 — Deploy COB
@@ -56,5 +56,5 @@ Starter text. Upload your own Word document with the same name to replace it. It
 - Where: Harness, the pipeline that ends in `release`
 - Do: Run the same build `<BUILD_NUMBER>` for COB with `<CHG_NUMBER>`.
 - Expected: All pods in COB are ready.
-- If not: Tell `<BACKOUT_OWNER>`.
+- If not: Tell `<DEPLOYER>`.
 - Evidence: Screenshot of the Harness run.

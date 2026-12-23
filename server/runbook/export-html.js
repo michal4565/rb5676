@@ -25,6 +25,7 @@ a { color: var(--link); text-underline-offset: 2px; }
 .group { break-inside: avoid; }
 .contents ul { list-style: none; padding: 0; }
 .contents li { margin-top: 4px; }
+.contents .changes { padding-left: 20px; font-size: 15px; }
 section { margin-top: 32px; padding-top: 24px; border-top: 2px solid var(--navy); }
 section > * + * { margin-top: 12px; }
 table { width: 100%; border-collapse: collapse; font-size: 15px; }
@@ -33,7 +34,11 @@ th { background: var(--band); font-weight: 600; overflow-wrap: normal; }
 .step { padding-top: 16px; }
 .step + .step { border-top: 1px solid var(--line); }
 .step dl { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px 16px; margin-top: 8px; }
-.step dt { font-weight: 600; color: var(--quiet); }
+.step dt { padding-top: 3px; font: 13px/1.5 Bahnschrift, 'Segoe UI', Arial, sans-serif; color: var(--quiet); }
+.step .result { justify-self: start; padding: 4px 12px; border-left: 4px solid var(--quiet); border-radius: 4px; background: var(--band); }
+.step .good { border-color: #1d6b35; background: #e6f5ea; color: #1d6b35; }
+.step .bad { border-color: #b3201a; background: #fdeeed; color: #b3201a; }
+.step .result.warn { border-color: var(--warn); background: var(--warn-band); color: var(--warn); }
 .step dd { overflow-wrap: anywhere; }
 .step dd > * + * { margin-top: 8px; }
 .step .before { padding: 8px 12px; background: var(--warn-band); border-radius: 6px; }
@@ -55,15 +60,28 @@ figure { margin: 12px 0 0; }
   h2, h3, h4 { break-after: avoid; }
   .step, .contents, tr, img, pre { break-inside: avoid; }
   .top { break-before: avoid; }
-  .facts th, .facts td { padding: 5px 10px; }
+  .contents + section { break-before: page; border-top: 0; margin-top: 0; }
+  .facts { margin-top: 14px; }
+  .facts th, .facts td { padding: 4px 10px; }
+  .contents { margin-top: 18px; padding: 12px 18px 14px; font-size: 9.5pt; }
+  .contents h3 { padding-top: 9px; font-size: 9.5pt; }
+  .contents li { margin-top: 2px; }
+  .contents .changes { font-size: 9pt; }
   * { print-color-adjust: exact; }
 }
 `;
 
-const cell = (value) =>
-  value?.href
+const cell = (value) => {
+  if (Array.isArray(value)) return value.map(cell).join(', ');
+  return value?.href
     ? `<a href="${esc(value.href)}"${value.href.startsWith('#') ? '' : ' target="_blank" rel="noopener noreferrer"'}>${esc(value.text)}</a>`
     : esc(value);
+};
+/** In the contents: is this change needed, and where are its steps. */
+const changeList = (changes) =>
+  changes
+    ? `<ul class="changes">${changes.map(([label, answer, where]) => `<li>${esc(label)}: <b>${answer}</b>${where.length ? `, go to ${cell(where)}` : ''}</li>`).join('')}</ul>`
+    : '';
 const row = (tag, cells) => `<tr>${cells.map((c) => `<${tag}>${cell(c)}</${tag}>`).join('')}</tr>`;
 
 /** pictures: Map of id -> { data, type }. forPrint adds the script that opens the print window. */
@@ -84,7 +102,7 @@ ${s.parts.length || s.result ? '<dl>' : ''}${s.parts
     })
     .join(
       '\n',
-    )}${s.result ? `<dt>Result</dt><dd>${esc(s.result)}</dd>` : ''}${s.parts.length || s.result ? '</dl>' : ''}
+    )}${s.result ? `<dt>Result</dt><dd class="result ${s.result.kind}"><b>${esc(s.result.text)}</b>${s.result.comment ? `<br>${esc(s.result.comment)}` : ''}</dd>` : ''}${s.parts.length || s.result ? '</dl>' : ''}
 ${s.pictures.map((p) => `<figure>${image(p.id, p.caption)}<figcaption class="quiet">${esc(p.caption)}</figcaption></figure>`).join('')}
 </div>`;
 
@@ -117,7 +135,7 @@ ${outline.overview ? `<p class="overview">${esc(outline.overview)}</p>` : ''}
 ${outline.groups
   .map(
     (g) => `<div class="group"><h3>${esc(g.label)}</h3>
-<ul>${g.sections.map((s) => `<li><a href="#${s.id}">${s.number}. ${esc(s.title)}</a></li>`).join('\n')}</ul></div>`,
+<ul>${g.sections.map((s) => `<li><a href="#${s.id}">${s.number}. ${esc(s.title)}</a>${changeList(s.changes)}</li>`).join('\n')}</ul></div>`,
   )
   .join('\n')}
 </div>

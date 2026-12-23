@@ -3,12 +3,14 @@
 // deployment. Where a step came from, and what is still missing, stays in the app.
 //
 // outline  { number, title, overview, facts: [[label, cell]], groups: [{ label, sections }] }
-// section  { id, number, title, about, blocks }
+// section  { id, number, title, about, blocks, changes }. changes: [[label, 'Yes' or 'No', cell]], shown in the contents
 // block    { type: 'text', text } | { type: 'heading', text } | { type: 'table', columns, rows }
 //          | { type: 'step', id, number, title, parts: [[label, html]], pictures: [{ id, caption }], result }
-// cell     text, or { text, href }. A href that starts with # is a place in the same document.
+//          result: { kind: 'good' | 'bad' | 'warn' | 'open', text, comment }
+// cell     text, or { text, href }, or a list of these. A href that starts with # is a place in the same document.
 import { ENVS, STEP_STATUS } from '../helpers.js';
 import { esc } from '../html.js';
+import { dateText, momentText, windowText } from '../time.js';
 import { VAR_TYPES } from './generate.js';
 
 const TYPE = { planned: 'Planned release', maintenance: 'Maintenance (package upgrades)', hotfix: 'Hotfix' };
@@ -18,26 +20,13 @@ const GROUPS = [
   ['after', 'Testing and checks after the deployment'],
   ['if-needed', 'Only if something fails'],
 ];
+const RESULT_KIND = { done: 'good', failed: 'bad', skipped: 'warn', na: 'open', doing: 'open' };
 const NOT_WRITTEN = 'The steps for this part are not written yet. Ask the main deployer before you go on.';
 
 const text = (value) => ({ type: 'text', text: value });
 const heading = (value) => ({ type: 'heading', text: value });
 const table = (columns, rows) => ({ type: 'table', columns, rows });
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const names = (targets) => targets.map((t) => t.name).join(', ');
-
-/** 2026-12-29 or 2026-12-29T18:00 as "Dec 29, 2026" or "Dec 29, 2026, 6:00 PM". The time is not moved to another zone. */
-export function dateText(value) {
-  if (!value) return '';
-  const hasTime = value.includes('T');
-  const date = new Date(hasTime ? `${value.slice(0, 16)}Z` : `${value}T00:00Z`);
-  return date.toLocaleString('en-US', {
-    timeZone: 'UTC',
-    dateStyle: 'medium',
-    ...(hasTime ? { timeStyle: 'short' } : {}),
-  });
-}
-const recordedAt = (value) => (value ? `${dateText(value)} UTC` : '');
 
 /** Commands that are typed as a normal line in the Word procedure are shown as commands. */
 const COMMAND =
@@ -49,7 +38,7 @@ export function outlineOf(v, { jiraBase = '' } = {}) {
   const tickets = ticketsOf(r, jiraBase);
   const phases = (when) => v.phases.filter((p) => p.when === when).map((p) => phaseSection(v, p));
   const groups = [
-    { label: 'This release', sections: [deployed(v), updates(r)] },
+    { label: 'This release', sections: [deployed(v), updates(v)] },
     ...GROUPS.map(([when, label]) => ({ label, sections: phases(when) })),
     { label: 'Records', sections: [record(v), signoffs(v), teamUpdates(v), result(v), tickets] },
   ]
@@ -69,8 +58,7 @@ function factsOf(r, tickets) {
     ['Build number', builds.join('\n')],
     ['Main deployer', r.deployer || 'Not named yet'],
     ['Secondary deployer', r.secondDeployer || 'Not named yet'],
-    ['Backout owner', r.backoutOwner],
-    ['Change window', [r.windowStart, r.windowEnd].filter(Boolean).map(dateText).join(' to ')],
+    ['Change window', windowText(r.windowStart, r.windowEnd, r.timeZone)],
     ['UAT date', dateText(r.dates?.uat)],
     ['PROD date', dateText(r.dates?.prod)],
     ['Release branch', r.branch],
@@ -114,23 +102,35 @@ function deployed(v) {
   };
 }
 
-/** Is there a Vault, configuration or database update? And which values change. */
-function updates(r) {
+const sectionId = (phaseId) => phaseId.replace(/[^\w-]/g, '-');
+
+/** Is there a Vault, configuration or database update? Each yes is a link to its steps. Then the values that change. */
+function updates(v) {
+  const r = v.release;
+  const toSteps = (phaseId, label) =>
+    v.phases.some((p) => p.id === phaseId) ? { text: label, href: `#${sectionId(phaseId)}` } : label;
   const secret = r.targets.filter((t) => t.flags.secret || t.variables?.some((x) => x.sensitive));
   const config = r.targets.filter((t) => t.flags.config || t.variables?.some((x) => !x.sensitive));
-  const row = (label, targets) => [label, targets.length ? 'Yes' : 'No', names(targets)];
+  const change = (label, targets) => [
+    label,
+    targets.length ? 'Yes' : 'No',
+    targets.map((t) => toSteps(`config.${t.id}`, t.name)),
+  ];
+  const changes = [
+    change('Vault secrets', secret),
+    change('Configuration (ConfigMap)', config),
+    [
+      'Database',
+      r.database?.needed ? 'Yes' : 'No',
+      r.database?.needed ? [toSteps('database', 'Database changes')] : [],
+    ],
+  ];
   return {
     id: 'updates',
     title: 'Vault, configuration and database updates',
+    changes,
     blocks: [
-      table(
-        ['Update', 'Needed', 'For'],
-        [
-          row('Vault secrets', secret),
-          row('Configuration (ConfigMap)', config),
-          ['Database', r.database?.needed ? 'Yes' : 'No', r.database?.needed ? r.database.notes : ''],
-        ],
-      ),
+      table(['Update', 'Needed', 'Go to the steps'], changes),
       ...r.targets
         .filter((t) => t.variables?.length)
         .flatMap((t) => [
@@ -151,7 +151,7 @@ function updates(r) {
 function phaseSection(v, phase) {
   const r = v.release;
   const suffix = (s) => (phase.id === 'close' ? r.targets.find((t) => t.id === s.targetId)?.name : '');
-  const toBlock = (s) => stepBlock(s, suffix(s));
+  const toBlock = (s) => stepBlock(s, suffix(s), r.timeZone);
   const blocks = [];
   if (phase.showDatabase)
     blocks.push(
@@ -167,14 +167,14 @@ function phaseSection(v, phase) {
   blocks.push(...usual.map(toBlock));
   if (phase.references.length) blocks.push(heading('Commands for these steps'), ...phase.references.map(toBlock));
   return {
-    id: phase.id.replace(/[^\w-]/g, '-'),
+    id: sectionId(phase.id),
     title: phase.title,
     about: phase.manual ? 'This service is deployed by hand. Check that these steps fit it before you start.' : '',
     blocks,
   };
 }
 
-function stepBlock(s, suffix) {
+function stepBlock(s, suffix, timeZone) {
   if (s.missing) return text(NOT_WRITTEN);
   const parts = [
     ['Before you start', s.warning],
@@ -192,10 +192,20 @@ function stepBlock(s, suffix) {
     sourceId: s.id,
     title: s.title + (suffix ? `: ${suffix}` : ''),
     parts: parts.filter(([, html]) => html).map(([label, html]) => [label, showCommands(html)]),
-    pictures: s.proof.map((p) => ({ id: p.id, caption: `Added by ${p.by}, ${recordedAt(p.at)}` })),
+    pictures: s.proof.map((p) => ({ id: p.id, caption: `Added by ${p.by}, ${momentText(p.at, timeZone)}` })),
     result: started
-      ? [STEP_STATUS[s.status], s.by, recordedAt(s.at), s.comment].filter(Boolean).join(', ')
-      : s.comment || '',
+      ? {
+          kind: RESULT_KIND[s.status],
+          text: [
+            STEP_STATUS[s.status],
+            s.by && `${s.status === 'done' ? 'signed off' : 'recorded'} by ${s.by}`,
+            momentText(s.at, timeZone),
+          ]
+            .filter(Boolean)
+            .join(', '),
+          comment: s.comment,
+        }
+      : s.comment && { kind: 'open', text: STEP_STATUS.todo, comment: s.comment },
   };
 }
 
@@ -203,7 +213,7 @@ function record(v) {
   const rows = v.release.targets.flatMap((t) =>
     Object.entries(v.matrix[t.id] || {})
       .filter(([, d]) => d.status !== 'none')
-      .map(([env, d]) => [t.name, env, d.build, d.statusLabel, d.by, recordedAt(d.at), d.note]),
+      .map(([env, d]) => [t.name, env, d.build, d.statusLabel, d.by, momentText(d.at, v.release.timeZone), d.note]),
   );
   return (
     rows.length && {
@@ -220,7 +230,7 @@ const signoffs = (v) => ({
   blocks: [
     table(
       ['Role', 'Decision', 'Name', 'Time', 'Comment'],
-      v.signoffs.map((s) => [s.role, s.statusLabel, s.name, recordedAt(s.at), s.comment]),
+      v.signoffs.map((s) => [s.role, s.statusLabel, s.name, momentText(s.at, v.release.timeZone), s.comment]),
     ),
   ],
 });
@@ -232,7 +242,7 @@ const teamUpdates = (v) =>
     blocks: [
       table(
         ['Time', 'From', 'Update'],
-        v.updates.map((u) => [recordedAt(u.at), `${u.by} (${u.role})`, u.text]),
+        v.updates.map((u) => [momentText(u.at, v.release.timeZone), `${u.by} (${u.role})`, u.text]),
       ),
     ],
   };
@@ -243,7 +253,7 @@ const result = (v) =>
     title: `Result: ${v.closure.outcomeLabel}`,
     blocks: [
       text(v.closure.summary),
-      text(`Closed by ${v.closure.by}, ${recordedAt(v.closure.at)}`),
+      text(`Closed by ${v.closure.by}, ${momentText(v.closure.at, v.release.timeZone)}`),
       v.closure.exceptions && text(`Open items accepted: ${v.closure.exceptions}`),
     ].filter(Boolean),
   };

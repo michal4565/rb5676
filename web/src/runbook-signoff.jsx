@@ -26,7 +26,7 @@ export function Signoff({ rb, act, closed, editable }) {
               <li key={u.id}>
                 <b>{u.by}</b>{' '}
                 <span className="small muted">
-                  {u.role}, {fmtTime(u.at)}
+                  {u.role}, {fmtTime(u.at, rb.release.timeZone)}
                 </span>
                 <p className="prewrap">{u.text}</p>
               </li>
@@ -54,7 +54,14 @@ export function Signoff({ rb, act, closed, editable }) {
       <Section title="Sign-off" flush>
         <Table columns={['Role', 'Decision', 'Name', 'Comment', ...(editable ? ['Change'] : [])]}>
           {rb.signoffs.map((s) => (
-            <SignoffRow key={s.role} signoff={s} act={act} editable={editable} labels={status.labels.sign} />
+            <SignoffRow
+              key={s.role}
+              timeZone={rb.release.timeZone}
+              signoff={s}
+              act={act}
+              editable={editable}
+              labels={status.labels.sign}
+            />
           ))}
         </Table>
       </Section>
@@ -64,7 +71,7 @@ export function Signoff({ rb, act, closed, editable }) {
   );
 }
 
-function SignoffRow({ signoff: s, act, editable, labels }) {
+function SignoffRow({ timeZone, signoff: s, act, editable, labels }) {
   const [comment, setComment] = useState('');
   const decide = async (e) => {
     if (await act('PATCH', `/signoffs/${encodeURIComponent(s.role)}`, { status: e.target.value, comment }, 'Saved'))
@@ -78,7 +85,7 @@ function SignoffRow({ signoff: s, act, editable, labels }) {
       </td>
       <td>
         {s.name}
-        {s.at && <div className="small muted">{fmtTime(s.at)}</div>}
+        {s.at && <div className="small muted">{fmtTime(s.at, timeZone)}</div>}
       </td>
       <td>{s.comment}</td>
       {editable && (

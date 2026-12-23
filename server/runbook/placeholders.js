@@ -18,7 +18,7 @@ export function valuesFor(rb, targetId, catalog, settings, last) {
     RELEASE_BRANCH: r.branch,
     DEPLOYER: r.deployer,
     SECONDARY_DEPLOYER: r.secondDeployer,
-    BACKOUT_OWNER: r.backoutOwner,
+    BACKOUT_OWNER: r.deployer, // some Word documents still use this name
     PROCESS_OWNER: r.processOwner,
   };
   if (t) {
@@ -51,8 +51,9 @@ export function fill(html, values) {
 }
 
 const HTML_FIELDS = ['where', 'action', 'expected', 'ifNot', 'evidence', 'warning', 'when', 'source', 'note', 'body'];
-export function fillStep(s, values) {
+/** finish: a last change to each text, such as adding links. */
+export function fillStep(s, values, finish = (html) => html) {
   const out = { ...s };
-  for (const f of HTML_FIELDS) out[f] = fill(s[f], values);
+  for (const f of HTML_FIELDS) out[f] = finish(fill(s[f], values));
   return out;
 }

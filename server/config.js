@@ -13,6 +13,8 @@ const url = (value) =>
     .trim()
     .replace(/\/(rest|browse|display|spaces|pages|x)(\/.*)?$/i, '')
     .replace(/\/+$/, '');
+/** A full address that a person can open. Anything else is left out. */
+const link = (value) => (/^https?:\/\/\S+$/i.test((value || '').trim()) ? value.trim() : '');
 const list = (value) =>
   String(value || '')
     .split(',')
@@ -80,11 +82,18 @@ export function loadConfig(env = process.env) {
     host: env.HOST || '127.0.0.1',
     dataDir: absolute(env.RUNBOOK_DATA_DIR || 'data'),
     docsDir: absolute(env.RUNBOOK_DOCS_DIR || 'documents'),
+    docsEvery: 5000, // milliseconds between two looks at that folder
     starterDir: absolute('starter-documents'),
     databaseUrl: env.DATABASE_URL || '',
     caFile: env.RUNBOOK_CA_FILE || '', // the company certificate, for Jira, Confluence and the directory
     emailDomain: env.RUNBOOK_EMAIL_DOMAIN || '', // for the Jira e-mail first.last@domain
     auth: readAuth(env),
+    // The sites that the steps name. A name with an address becomes a link.
+    tools: [
+      { pattern: '\\blight ?speed\\b', url: link(env.RUNBOOK_LIGHTSPEED_URL) },
+      { pattern: '\\bharness\\b', url: link(env.RUNBOOK_HARNESS_URL) },
+      { pattern: '\\bservicenow\\b', url: link(env.RUNBOOK_SERVICENOW_URL) },
+    ].filter((t) => t.url),
     jira: {
       base: url(env.JIRA_BASE),
       email: env.JIRA_EMAIL || '',

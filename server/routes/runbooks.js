@@ -4,6 +4,7 @@ import multer from 'multer';
 import {
   DEPLOY_STATUS,
   ENVS,
+  NOT_DEPLOYED,
   GOOD,
   OUTCOME,
   RUNBOOK_STATUS,
@@ -13,22 +14,24 @@ import {
   dateOrEmpty,
   dateTimeOrEmpty,
   fail,
+  log,
   now,
   oneOf,
   str,
 } from '../helpers.js';
 import { who } from '../auth/routes.js';
+import { timeZoneOrEmpty } from '../time.js';
 import { redact } from '../redact.js';
 import { cleanRelease } from '../runbook/release.js';
 import { generate } from '../runbook/generate.js';
+import { finishMany, undoFinish } from '../runbook/finish.js';
+import { rebuild } from '../runbook/refresh.js';
 import { countedSteps } from '../runbook/view.js';
 import { outlineOf } from '../runbook/outline.js';
 import { toHtmlFile } from '../runbook/export-html.js';
 import { toWord } from '../runbook/export-word.js';
 
-const NOT_DEPLOYED = { build: '', status: 'none', by: '', at: '', note: '' };
 const safe = (value, max) => redact(str(value, max)).text;
-const log = (rb, by, text) => rb.log.push({ at: now(), by, text });
 
 /** One row for each service, one cell for each environment. Results already recorded are kept. */
 const matrixFor = (targets, old = {}) =>
@@ -144,9 +147,8 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
         if (removed && Object.values(rb.matrix[t.id] || {}).some((d) => d.status !== 'none'))
           fail(409, `${t.name} already has a deployment recorded, so it cannot be removed.`);
       }
-      Object.assign(rb, generate({ draft: release, docs: store.list('documents'), catalog: catalog(), previous: rb }));
+      rebuild(rb, release, { store, catalog });
       rb.matrix = matrixFor(release.targets, rb.matrix);
-      rb.release = release;
       log(rb, by, 'Updated the release details and rebuilt the steps from the current documents');
     }),
   );
@@ -164,8 +166,9 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
       if ('changeNumber' in body) set(r, 'changeNumber', changeNumber(body.changeNumber), 'Change number');
       if ('deployer' in body) set(r, 'deployer', safe(body.deployer, 120), 'Main deployer');
       if ('secondDeployer' in body) set(r, 'secondDeployer', safe(body.secondDeployer, 120), 'Secondary deployer');
-      if ('backoutOwner' in body) set(r, 'backoutOwner', safe(body.backoutOwner, 120), 'Backout owner');
       if ('prod' in body) set(r.dates, 'prod', dateOrEmpty(body.prod), 'PROD date');
+      if ('timeZone' in body)
+        set(r, 'timeZone', timeZoneOrEmpty(body.timeZone) || fail(400, 'Choose a time zone.'), 'Time zone');
       if ('windowStart' in body) set(r, 'windowStart', dateTimeOrEmpty(body.windowStart), 'Window start');
       if ('windowEnd' in body) set(r, 'windowEnd', dateTimeOrEmpty(body.windowEnd), 'Window end');
       if (r.windowStart && r.windowEnd && r.windowStart >= r.windowEnd)
@@ -230,12 +233,25 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
       const note = safe(body.note, 1000);
       if (isProduction && !rb.release.changeNumber)
         fail(409, `Enter the change number (CHG) before you record a ${env} deployment.`);
-      if (!build) fail(400, 'Enter the build number.');
       if (['failed', 'rolled-back', 'issues'].includes(status) && !note) fail(400, 'Write what happened.');
       rb.matrix[targetId][env] = { build, status, note, by, at: now() };
       if (isProduction && rb.status === 'preparing') rb.status = 'deploying';
-      log(rb, by, `${target.name} in ${env}: ${DEPLOY_STATUS[status]}, build ${build}${note ? `. ${note}` : ''}`);
+      log(
+        rb,
+        by,
+        `${target.name} in ${env}: ${DEPLOY_STATUS[status]}${build ? `, build ${build}` : ''}${note ? `. ${note}` : ''}`,
+      );
     }),
+  );
+
+  // ---- Many at once: whole phases, chosen steps, and "successful" for services in an environment
+  api.post(
+    '/runbooks/:id/finish',
+    change((rb, body, by) => finishMany(rb, body, by)),
+  );
+  api.post(
+    '/runbooks/:id/finish/undo',
+    change((rb, body, by) => undoFinish(rb, by)),
   );
 
   // ---- Updates from the team, sign-off, closing

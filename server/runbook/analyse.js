@@ -366,7 +366,6 @@ export function buildDraft({ jira, conf, catalog, settings }) {
     validation: rfp.validation,
     deployer: fact(/^(?!.*(second|backup)).*(deploy(ment)? owner|deployer)/i),
     secondDeployer: fact(/(second|backup).*deploy/i),
-    backoutOwner: settings.backoutOwner,
     processOwner: settings.processOwner,
     windowStart: '',
     windowEnd: '',

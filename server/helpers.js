@@ -7,6 +7,8 @@ export const fail = (status, message) => {
 /** A trimmed string, never longer than max. Anything that is not a string becomes ''. */
 export const str = (value, max = 4000) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
 export const list = (value) => (Array.isArray(value) ? value : []);
+/** Adds a line to the activity record of a runbook. */
+export const log = (rb, by, text) => rb.log.push({ at: now(), by, text });
 export const now = () => new Date().toISOString();
 export const oneOf = (value, allowed, what) =>
   allowed.includes(value) ? value : fail(400, `Unknown ${what}: ${str(value, 40)}`);
@@ -36,6 +38,7 @@ export const DEPLOY_STATUS = {
   failed: 'Failed',
   'rolled-back': 'Rolled back',
 };
+export const NOT_DEPLOYED = { build: '', status: 'none', by: '', at: '', note: '' };
 export const RUNBOOK_STATUS = {
   preparing: 'Preparing',
   deploying: 'Deploying',

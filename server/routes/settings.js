@@ -60,7 +60,7 @@ export function addSettingsRoutes(api, { store, config, settings, catalog, activ
     who(req);
     const b = req.body;
     const s = settings();
-    for (const key of ['namespace', 'processOwner', 'backoutOwner']) if (key in b) s[key] = clean(b[key], 200);
+    for (const key of ['namespace', 'processOwner']) if (key in b) s[key] = clean(b[key], 200);
     if (s.namespace && !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(s.namespace))
       fail(400, 'A namespace may only have small letters, numbers and "-".');
     if (b.deployOrder) s.deployOrder = oneOf(b.deployOrder, ['services-first', 'rhdh-first'], 'order');

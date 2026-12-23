@@ -8,6 +8,7 @@
 :root {
   color-scheme: light;
   --text: 'Red Hat Text Variable', 'Segoe UI', Arial, sans-serif;
+  --label: Bahnschrift, 'Red Hat Text Variable', sans-serif;
   --mono: 'Red Hat Mono Variable', Consolas, monospace;
 
   --page: light-dark(#eef2f7, #1b2433);
@@ -1140,6 +1141,65 @@ dialog::backdrop {
   background: rgb(0 0 0 / 0.45);
 }
 
+/* Quick finish: a line for each stage, and under it a line for each service. */
+.quick ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.quick li + li {
+  border-top: 1px solid var(--line);
+}
+.quick li > ul {
+  border-top: 1px solid var(--line);
+  background: var(--band);
+}
+.stage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 16px;
+}
+.quick li > ul .stage {
+  padding-left: 46px;
+}
+.stage .name {
+  flex: 1;
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-weight: 400;
+  text-align: left;
+}
+.stage input,
+.with-tick > input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+.undo {
+  justify-content: flex-end;
+}
+.quick .undo {
+  padding: 4px 16px;
+  border-top: 1px solid var(--line);
+}
+.with-tick {
+  display: flex;
+  align-items: flex-start;
+}
+.with-tick > input {
+  margin: 13px 3px 0 14px;
+}
+
 .phase-head {
   display: flex;
   justify-content: space-between;
@@ -1222,8 +1282,32 @@ dialog::backdrop {
 }
 .details dt {
   color: var(--quiet);
+  font: 0.8125rem/1.6 var(--label);
+}
+/* The result of a step: what, who and when. */
+.signed {
+  padding: 1px 10px;
+  border-left: 3px solid var(--quiet);
+  border-radius: var(--round-small);
+  background: var(--band);
+  color: var(--quiet);
   font-size: var(--small);
-  padding-top: 1px;
+  font-weight: 600;
+}
+.signed.done {
+  border-color: var(--good);
+  background: var(--good-band);
+  color: var(--good);
+}
+.signed.failed {
+  border-color: var(--bad);
+  background: var(--bad-band);
+  color: var(--bad);
+}
+.signed.skipped {
+  border-color: var(--warn);
+  background: var(--warn-band);
+  color: var(--warn);
 }
 .result {
   display: flex;

@@ -54,6 +54,28 @@ export const stepDoc = (ns = 'team-svcs-orion-000001') =>
     }),
   );
 
+/** A short procedure with one step, some text and a number of pictures. */
+export const postDoc = (text, pictures) =>
+  Packer.toBuffer(
+    new Document({
+      sections: [
+        {
+          children: [
+            new Paragraph({ text: 'STEP POST-01 — Test the portal', heading: HeadingLevel.HEADING_3 }),
+            b(`Do: ${text}`),
+            ...Array.from(
+              { length: pictures },
+              () =>
+                new Paragraph({
+                  children: [new ImageRun({ type: 'png', data: PNG, transformation: { width: 20, height: 20 } })],
+                }),
+            ),
+          ],
+        },
+      ],
+    }),
+  );
+
 /** Same shape as Config-Update.docx: large coloured text, [n] steps, a picture. */
 export const numberedDoc = (ns = 'teem-svcs-orion-000001', secret = '[ {"WS_MANAGER_TOKEN": "******"} ]') =>
   Packer.toBuffer(

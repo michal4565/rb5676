@@ -8,7 +8,7 @@ import { loadConfig } from '../server/config.js';
 import { Store } from '../server/store/index.js';
 import { createApp } from '../server/app.js';
 import { seed } from '../server/seed.js';
-import { PNG, issues, pageStorage, numberedDoc, stepDoc } from './fixtures.js';
+import { PNG, issues, pageStorage, numberedDoc, postDoc, stepDoc } from './fixtures.js';
 
 let dir, store, server, fake, base, config;
 const seenAuth = [];
@@ -71,6 +71,7 @@ before(async () => {
   });
   store = await new Store(config).open();
   await seed(store, config);
+  config.docsEvery = 50;
   server = (await createApp({ store, config })).listen(0, '127.0.0.1');
   await new Promise((r) => server.on('listening', r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -352,6 +353,42 @@ test('closing needs reasons, then feeds the next runbook', async () => {
   assert.equal((await call('POST', `${u}/reopen`, { reason: 'late fix' })).body.status, 'waiting');
 });
 
+test('many steps and deployments are finished with one click, and it can be undone', async () => {
+  const { draft } = (await call('POST', '/api/import', { jiraKey: 'DEMO-500', jiraEmail: 'a.b@example.com' })).body;
+  const rb = (await call('POST', '/api/runbooks', { ...draft, title: 'One click', changeNumber: '' })).body;
+  const u = `/api/runbooks/${rb.id}`;
+  const uat = rb.phases.filter((p) => p.id.startsWith('uat.'));
+  const results = rb.release.targets.map((t) => ({ targetId: t.id, env: 'UAT' }));
+  const failed = uat[0].steps[0];
+  await call('PATCH', `${u}/steps/${encodeURIComponent(failed.key)}`, { status: 'failed', comment: 'Broken' });
+
+  let v = (await call('POST', `${u}/finish`, { phases: uat.map((p) => p.id), results })).body;
+  const uatSteps = v.phases.filter((p) => p.id.startsWith('uat.')).flatMap((p) => p.steps);
+  assert.deepEqual(
+    uatSteps.filter((s) => s.status !== 'done').map((s) => s.key),
+    [failed.key],
+    'a failed step stays failed',
+  );
+  assert.ok(rb.release.targets.every((t) => v.matrix[t.id].UAT.status === 'success' && v.matrix[t.id].UAT.at));
+  assert.equal((await call('POST', `${u}/finish`, { phases: ['nothing'] })).status, 409);
+
+  const prod = results.map((r) => ({ ...r, env: 'PROD' }));
+  assert.equal((await call('POST', `${u}/finish`, { results: prod })).status, 409, 'PROD needs a change number');
+  v = (await call('POST', `${u}/finish`, { results: prod, changeNumber: 'CHG0012345' })).body;
+  assert.deepEqual([v.status, v.matrix[prod[0].targetId].PROD.status], ['deploying', 'success']);
+
+  // Changed by a person after the click, so undo leaves it alone.
+  await call('PATCH', `${u}/deployments/${prod[0].targetId}/PROD`, { status: 'failed', note: 'Pods restart' });
+  v = (await call('POST', `${u}/finish/undo`)).body;
+  assert.deepEqual(
+    prod.map((r) => v.matrix[r.targetId].PROD.status),
+    prod.map((_, i) => (i ? 'none' : 'failed')),
+  );
+  assert.equal(v.matrix[prod[0].targetId].UAT.status, 'success', 'only the last click is undone');
+  assert.equal((await call('POST', `${u}/finish/undo`)).status, 409);
+  await call('PATCH', `${u}/deployments/${prod[0].targetId}/PROD`, { status: 'none' });
+});
+
 test('blocks requests from other websites', async () => {
   assert.equal((await fetch(`${base}/api/runbooks`, { method: 'POST' })).status, 403);
   assert.equal((await call('GET', '/api/assets/..%2f..%2fx')).status, 404);
@@ -376,4 +413,46 @@ test('passcode', async () => {
     200,
   );
   s.close();
+});
+
+test('a Word file saved in the documents folder reaches the runbook by itself', async () => {
+  const file = path.join(config.docsDir, 'Post-Deployment.docx');
+  const { draft } = (await call('POST', '/api/import', { jiraKey: 'DEMO-500', jiraEmail: 'a.b@example.com' })).body;
+  const { id } = (await call('POST', '/api/runbooks', { ...draft, title: 'Follows Word' })).body;
+  const post = async () => (await call('GET', `/api/runbooks/${id}`)).body.phases.find((p) => p.id === 'post').steps;
+  const save = async (text, pictures) => {
+    await fs.mkdir(config.docsDir, { recursive: true });
+    await fs.writeFile(file, await postDoc(text, pictures));
+    for (let i = 0; i < 100; i++) {
+      const steps = await post();
+      if (steps[0].action.includes(text)) return steps;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return assert.fail(`"${text}" did not reach the runbook`);
+  };
+  const pictures = (steps) => (JSON.stringify(steps).match(/<img /g) || []).length;
+
+  let steps = await save('Open the portal', 1);
+  assert.equal(pictures(steps), 1);
+  await call('PATCH', `/api/runbooks/${id}/steps/${encodeURIComponent(steps[0].key)}`, { status: 'done' });
+  steps = await save('Open the new portal', 2);
+  assert.deepEqual([pictures(steps), steps[0].status], [2, 'done'], 'pictures are added, progress is kept');
+  steps = await save('Open the portal again', 0);
+  assert.equal(pictures(steps), 0, 'removed pictures are gone');
+
+  // A newer upload is not replaced by the older file that still lies in the folder.
+  const form = new FormData();
+  form.append('files', new Blob([await postDoc('Uploaded text', 0)]), 'Post-Deployment.docx');
+  await call('POST', '/api/documents', form);
+  await call('POST', '/api/documents/check');
+  assert.match((await post())[0].action, /Uploaded text/);
+
+  // After the deployment has started, new text waits for a click.
+  await call('PATCH', `/api/runbooks/${id}`, { status: 'deploying' });
+  const again = new FormData();
+  again.append('files', new Blob([await postDoc('Later text', 0)]), 'Post-Deployment.docx');
+  await call('POST', '/api/documents', again);
+  const rb = (await call('GET', `/api/runbooks/${id}`)).body;
+  assert.equal(rb.newerDocs.length, 1);
+  assert.match(rb.phases.find((p) => p.id === 'post').steps[0].action, /Uploaded text/);
 });

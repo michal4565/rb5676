@@ -1,11 +1,26 @@
 // The first page of a runbook: what is missing, what is deployed where, and what changes.
 import { useEffect, useRef, useState } from 'react';
-import { Field, Link, SaveInput, Section, State, Table, Note, fmtDate, fmtTime, formValues, useApp } from './lib.jsx';
+import {
+  Field,
+  Link,
+  SaveInput,
+  Section,
+  State,
+  Table,
+  Ticket,
+  Note,
+  fmtDate,
+  fmtTime,
+  formValues,
+  useApp,
+} from './lib.jsx';
+import { TimeZoneSelect } from './time-zone.jsx';
+import { QuickFinish } from './quick-finish.jsx';
 
 const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
 const TYPE = { planned: 'Planned release', hotfix: 'Hotfix', maintenance: 'Maintenance' };
 
-export function Overview({ rb, act, closed, editable }) {
+export function Overview({ rb, act, closed, editable, open }) {
   const r = rb.release;
   return (
     <div className="stack">
@@ -16,11 +31,12 @@ export function Overview({ rb, act, closed, editable }) {
         >
           <p>{rb.closure.summary}</p>
           <p className="small">
-            Closed by {rb.closure.by}, {fmtTime(rb.closure.at)}
+            Closed by {rb.closure.by}, {fmtTime(rb.closure.at, r.timeZone)}
           </p>
           {rb.closure.exceptions && <p className="small">Accepted when closing: {rb.closure.exceptions}</p>}
         </Note>
       )}
+      {editable && <QuickFinish rb={rb} act={act} open={open} />}
       {!closed && rb.gaps.length > 0 && <Gaps gaps={rb.gaps} />}
       <Deployments rb={rb} act={act} editable={editable} />
       <Details rb={rb} act={act} editable={editable} />
@@ -31,7 +47,9 @@ export function Overview({ rb, act, closed, editable }) {
               <tr key={n}>
                 <td className="mono nowrap">
                   {i.jira.map((key) => (
-                    <div key={key}>{key}</div>
+                    <div key={key}>
+                      <Ticket id={key} />
+                    </div>
                   ))}
                 </td>
                 <td className="prewrap">{i.feature}</td>
@@ -132,10 +150,16 @@ function Details({ rb, act, editable }) {
         {edit('changeNumber', 'Change number', { placeholder: 'CHG0012345' })}
         {edit('deployer', 'Main deployer')}
         {edit('secondDeployer', 'Secondary deployer')}
-        {edit('backoutOwner', 'Backout owner')}
         {edit('prod', 'PROD date', { type: 'date' })}
         {edit('windowStart', 'Window start', { type: 'datetime-local' })}
         {edit('windowEnd', 'Window end', { type: 'datetime-local' })}
+        <Field label="Time zone">
+          <TimeZoneSelect
+            disabled={!editable}
+            value={r.timeZone}
+            onChange={(timeZone) => act('PATCH', '', { timeZone })}
+          />
+        </Field>
       </div>
       <dl className="facts">
         {facts.map(([label, value]) => (
@@ -169,7 +193,7 @@ function Deployments({ rb, act, editable }) {
                 />
               </td>
               <td>
-                {good ? (
+                {good?.build ? (
                   <>
                     <span className="mono">{good.build}</span>
                     <div className="small muted">
@@ -192,6 +216,7 @@ function Deployments({ rb, act, editable }) {
                 <Deployment
                   key={env}
                   target={t}
+                  timeZone={rb.release.timeZone}
                   env={env}
                   result={rb.matrix[t.id][env]}
                   act={act}
@@ -207,7 +232,7 @@ function Deployments({ rb, act, editable }) {
 }
 
 /** One cell: the result of one service in one environment. Opens a small form. */
-function Deployment({ target, env, result, act, editable }) {
+function Deployment({ timeZone, target, env, result, act, editable }) {
   const { status, message, say } = useApp();
   const [open, setOpen] = useState(false);
   const dialog = useRef();
@@ -232,9 +257,7 @@ function Deployment({ target, env, result, act, editable }) {
       >
         <State id={result.status}>{result.statusLabel}</State>
         {recorded && (
-          <span className="small muted">
-            {result.build}, {fmtTime(result.at)}
-          </span>
+          <span className="small muted">{[result.build, fmtTime(result.at, timeZone)].filter(Boolean).join(', ')}</span>
         )}
         {result.note && <span className="small">{result.note}</span>}
       </button>

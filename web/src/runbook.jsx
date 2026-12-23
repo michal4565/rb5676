@@ -6,9 +6,11 @@ import {
   Section,
   State,
   StepIcon,
+  Ticket,
   api,
   fmtDate,
   fmtTime,
+  fmtWindow,
   go,
   useApp,
   useLoad,
@@ -48,16 +50,7 @@ export function Runbook({ id }) {
 
         const chosen = () => {
           if (phase) {
-            return (
-              <div className="stack">
-                <Phase key={phase.id} phase={phase} {...shared} />
-                {next && (
-                  <div className="noprint">
-                    <button onClick={() => open(next.id)}>Next: {next.title}</button>
-                  </div>
-                )}
-              </div>
-            );
+            return <Phase key={phase.id} phase={phase} next={next} open={open} {...shared} />;
           }
           if (part === 'signoff') return <Signoff {...shared} />;
           if (part === 'activity') return <Activity rb={rb} />;
@@ -103,7 +96,11 @@ function RunbookHeader({ rb, act, closed, editable }) {
     <header className="runbook-head">
       <div className="title">
         <div>
-          <p className="small muted">{[rb.number, r.jiraKey].filter(Boolean).join(' | ')}</p>
+          <p className="small muted">
+            {rb.number}
+            {r.jiraKey && ' | '}
+            <Ticket id={r.jiraKey} />
+          </p>
           <h1>{r.title}</h1>
         </div>
         <div className="row noprint">
@@ -144,12 +141,9 @@ function RunbookHeader({ rb, act, closed, editable }) {
           )}
         </Fact>
         <Fact label="Change number">{r.changeNumber && <span className="mono">{r.changeNumber}</span>}</Fact>
-        <Fact label="Change window">
-          {r.windowStart ? `${fmtTime(r.windowStart)} to ${fmtTime(r.windowEnd)}` : fmtDate(r.dates.prod)}
-        </Fact>
+        <Fact label="Change window">{fmtWindow(r) || fmtDate(r.dates.prod)}</Fact>
         <Fact label="Main deployer">{r.deployer}</Fact>
         <Fact label="Secondary deployer">{r.secondDeployer}</Fact>
-        <Fact label="Backout owner">{r.backoutOwner}</Fact>
         <Fact label="Steps finished">
           <progress value={done} max={total || 1} aria-hidden="true" />{' '}
           <span className="num">
@@ -233,7 +227,7 @@ const Activity = ({ rb }) => (
       <tbody>
         {[...rb.log].reverse().map((l, i) => (
           <tr key={i}>
-            <td className="nowrap">{fmtTime(l.at)}</td>
+            <td className="nowrap">{fmtTime(l.at, rb.release.timeZone)}</td>
             <td>{l.by}</td>
             <td>{l.text}</td>
           </tr>

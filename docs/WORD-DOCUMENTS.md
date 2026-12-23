@@ -20,9 +20,19 @@ Under the table, **Problems in your documents** lists what is wrong and how to f
 2. Next to the problem, choose **Upload the fixed file**.
 3. The check runs by itself. A fixed problem leaves the list, and a green box names it.
 
-The app reads the copy you uploaded, not the file on your computer, so changing the file alone changes nothing here. **Check again** repeats the check. It also reads new files from the documents folder, if you use one.
+## Change a document: text and pictures
 
-A runbook that was already built shows **Newer procedures are available**. Choose **Use the new text** there. Finished steps stay finished.
+**Automatic:** keep your Word files in the `documents` folder of the app (or the folder in `RUNBOOK_DOCS_DIR`). Open a file there, change the text, add or remove pictures, and save. The app reads it again within a few seconds.
+
+**By hand:** upload the changed file on the Procedures page. A file that was uploaded from another folder is a copy, so changing the original alone changes nothing here.
+
+What happens to your runbooks:
+
+- **Preparing:** the runbook takes over the new text and pictures by itself.
+- **Deploying or waiting for updates:** it shows **Newer procedures are available**, and changes only when you choose **Use the new text**. The steps never change in the middle of a deployment.
+- **Closed:** it stays as it was.
+
+Finished steps stay finished.
 
 ## File names that are recognized
 
@@ -64,6 +74,6 @@ Also fine: lines that start with `[1]`, `[2]`, `[3]`. If a file has neither, eve
 - In a deployment document, the steps before the first title with "PROD" go before the change window.
 - `CHG tag: post-check` puts a config step after the deployment.
 - "after success only" in a title puts a step at the very end.
-- These names are filled in for each release: `<NAMESPACE>` `<CHG_NUMBER>` `<RFP_ID>` `<RELEASE_BRANCH>` `<SERVICE_NAME>` `<SERVICE_REPO>` `<DEPLOYMENT_NAME>` `<CONFIGMAP_NAME>` `<VAULT_PATH>` `<BUILD_NUMBER>` `<PREVIOUS_BUILD>` `<DEPLOYER>` `<SECONDARY_DEPLOYER>` `<BACKOUT_OWNER>`
+- These names are filled in for each release: `<NAMESPACE>` `<CHG_NUMBER>` `<RFP_ID>` `<RELEASE_BRANCH>` `<SERVICE_NAME>` `<SERVICE_REPO>` `<DEPLOYMENT_NAME>` `<CONFIGMAP_NAME>` `<VAULT_PATH>` `<BUILD_NUMBER>` `<PREVIOUS_BUILD>` `<DEPLOYER>` `<SECONDARY_DEPLOYER>`
 
 An old `.doc` file has to be saved as `.docx` in Word first.

@@ -1,3 +1,3 @@
-Put your Word documents (.docx) in this folder to load them when the app starts. Only changed files are read again.
+Keep your Word documents (.docx) in this folder. The app reads them when it starts, and again a few seconds after you save a change in Word.
 
-The easier way is the Procedures page in the app. See docs/WORD-DOCUMENTS.md.
+You can also upload them on the Procedures page in the app. See docs/WORD-DOCUMENTS.md.

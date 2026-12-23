@@ -1,5 +1,7 @@
 // What the pages show for a runbook: the stored record, plus everything that is worked out from it.
 import { DEPLOY_STATUS, ENVS, FINISHED, GOOD, OUTCOME, RUNBOOK_STATUS, SIGN_STATUS } from '../helpers.js';
+import { HOME_ZONE, dayIn } from '../time.js';
+import { linker } from './links.js';
 import { gapsOf } from './gaps.js';
 import { fill, fillStep, valuesFor } from './placeholders.js';
 
@@ -11,8 +13,8 @@ const progressOf = (runbook) => {
 };
 
 export class RunbookView {
-  constructor({ store, settings, catalog }) {
-    Object.assign(this, { store, settings, catalog });
+  constructor({ store, config, settings, catalog }) {
+    Object.assign(this, { store, config, settings, catalog });
   }
 
   /** Every recorded deployment, newest first. */
@@ -27,6 +29,7 @@ export class RunbookView {
             id: `${rb.id}.${t.id}.${env}`,
             targetId: t.id,
             env,
+            day: dayIn(d.at, rb.release.timeZone),
             changeNumber: rb.release.changeNumber,
             runbookId: rb.id,
             number: rb.number,
@@ -67,7 +70,9 @@ export class RunbookView {
 
   /** The whole runbook, with the placeholders filled in. */
   full(rb) {
-    const { release, closure } = rb;
+    const { closure } = rb;
+    const release = { ...rb.release, timeZone: rb.release.timeZone || HOME_ZONE };
+    const withLinks = linker(release, { jiraBase: this.config.jira.base, tools: this.config.tools });
     const settings = this.settings();
     const catalog = this.catalog();
 
@@ -91,9 +96,9 @@ export class RunbookView {
       const values = (targetId) => valuesFor(rb, targetId || phase.targetId, catalog, settings, lastGood);
       return {
         ...phase,
-        notes: phase.notes.map((n) => ({ ...n, html: fill(n.html, values()) })),
-        steps: phase.steps.map((s) => fillStep(s, values(s.targetId))),
-        references: phase.references.map((s) => fillStep(s, values())),
+        notes: phase.notes.map((n) => ({ ...n, html: withLinks(fill(n.html, values())) })),
+        steps: phase.steps.map((s) => fillStep(s, values(s.targetId), withLinks)),
+        references: phase.references.map((s) => fillStep(s, values(), withLinks)),
       };
     });
 
@@ -110,6 +115,7 @@ export class RunbookView {
     };
     return {
       ...rb,
+      release,
       phases,
       matrix,
       last,

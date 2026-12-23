@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Trash2 } from 'lucide-react';
 import { Field, Link, Loaded, Note, Page, Section, Table, api, go, useApp, useLoad } from './lib.jsx';
+import { TimeZoneSelect, myTimeZone } from './time-zone.jsx';
 import { ServicePicker } from './services.jsx';
 
 const NO_SOURCE = {
@@ -118,7 +119,10 @@ export function NewRelease() {
     }
   };
   const create = async () => {
-    const rb = await run(() => api('POST', '/runbooks', release), 'Runbook created');
+    const rb = await run(
+      () => api('POST', '/runbooks', { ...release, timeZone: release.timeZone || myTimeZone() }),
+      'Runbook created',
+    );
     if (!rb) return;
     sessionStorage.removeItem(DRAFT);
     go(`/runbooks/${rb.id}`);
@@ -336,11 +340,13 @@ function ReleaseForm({ release: r, setRelease, onSave, label }) {
           <Field label="Release branch">{text('branch')}</Field>
           <Field label="Main deployer">{text('deployer')}</Field>
           <Field label="Secondary deployer">{text('secondDeployer')}</Field>
-          <Field label="Backout owner">{text('backoutOwner')}</Field>
           <Field label="UAT date">{date('uat')}</Field>
           <Field label="PROD date">{date('prod')}</Field>
           <Field label="Change window start">{text('windowStart', { type: 'datetime-local' })}</Field>
           <Field label="Change window end">{text('windowEnd', { type: 'datetime-local' })}</Field>
+          <Field label="Time zone">
+            <TimeZoneSelect value={r.timeZone || myTimeZone()} onChange={(timeZone) => set({ timeZone })} />
+          </Field>
           {r.clusters.map((c, i) => (
             <Field key={i} label={`${c.env} cluster`}>
               <input

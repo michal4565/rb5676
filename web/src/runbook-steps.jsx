@@ -1,13 +1,29 @@
 // One phase of the runbook as a run sheet. The next step to do is open; the others are one line each.
 import { useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, ImagePlus } from 'lucide-react';
+import { UndoLast, resultsOf, useFinish } from './quick-finish.jsx';
 import { Html, Note, Section, State, StepIcon, Table, fmtTime, useApp } from './lib.jsx';
 
 export const FINISHED = ['done', 'skipped', 'na'];
+const isOpen = (step) => ['todo', 'doing'].includes(step.status);
 const ENVS = ['DEV', 'UAT', 'PROD', 'COB'];
 
-export function Phase({ phase, rb, act, editable }) {
+export function Phase({ phase, rb, act, editable, next: nextPhase, open }) {
   const [showAll, setShowAll] = useState(false);
+  const [chosen, setChosen] = useState([]); // keys of steps
+  const [finish, askNumber] = useFinish(rb, act);
+  const results = resultsOf(phase);
+  const canFinish =
+    editable &&
+    (phase.steps.some(isOpen) ||
+      results.some((r) => ['none', 'running'].includes(rb.matrix[r.targetId][r.env].status)));
+  const finishAll = () => finish({ phases: [phase.id], results });
+  const allText = results.length ? `${results[0].env} successful, mark all done` : 'Mark all done';
+  const selected = phase.steps.filter((s) => isOpen(s) && chosen.includes(s.key)).map((s) => s.key);
+  const finishSelected = async () => {
+    if (await finish({ steps: selected })) setChosen([]);
+  };
+  const choose = (key, on) => setChosen((old) => (on ? [...old, key] : old.filter((k) => k !== key)));
   const target = rb.release.targets.find((t) => t.id === phase.targetId);
   const next = phase.steps.find((s) => !FINISHED.includes(s.status));
   const about = {
@@ -15,7 +31,7 @@ export function Phase({ phase, rb, act, editable }) {
     during:
       target &&
       `Build ${target.build || 'not entered yet'}. Roll back to ${rb.last[target.id]?.PROD?.build || 'a build that is not recorded yet'}.`,
-    'if-needed': 'Only when the deployment has to be reversed. The backout owner decides.',
+    'if-needed': 'Only when the deployment has to be reversed. The main deployer decides.',
   }[phase.when];
   return (
     <section className="phase stack">
@@ -24,10 +40,30 @@ export function Phase({ phase, rb, act, editable }) {
           <h2>{phase.title}</h2>
           {about && <p className="muted">{about}</p>}
         </div>
-        <button className="plain noprint" onClick={() => setShowAll(!showAll)}>
-          {showAll ? 'Show only the next step' : 'Show all steps in full'}
-        </button>
+        <div className="row noprint">
+          <button className="plain" onClick={() => setShowAll(!showAll)}>
+            {showAll ? 'Show only the next step' : 'Show all steps in full'}
+          </button>
+          {selected.length > 0 ? (
+            <>
+              <button className="plain" onClick={() => setChosen([])}>
+                Clear
+              </button>
+              <button className="primary" onClick={finishSelected}>
+                Mark {selected.length} selected done
+              </button>
+            </>
+          ) : (
+            canFinish && (
+              <button className="primary" onClick={finishAll}>
+                {allText}
+              </button>
+            )
+          )}
+        </div>
       </header>
+      {editable && <UndoLast rb={rb} act={act} />}
+      {askNumber}
       {phase.manual && (
         <Note kind="warn">This service is deployed by hand. Check that these steps fit it before you start.</Note>
       )}
@@ -61,8 +97,11 @@ export function Phase({ phase, rb, act, editable }) {
           <Step
             key={s.key}
             step={s}
+            timeZone={rb.release.timeZone}
             act={act}
             editable={editable}
+            chosen={chosen.includes(s.key)}
+            choose={choose}
             isNext={s === next && phase.when !== 'if-needed'}
             openAtFirst={showAll || s === next}
             suffix={phase.id === 'close' ? rb.release.targets.find((t) => t.id === s.targetId)?.name : ''}
@@ -84,6 +123,16 @@ export function Phase({ phase, rb, act, editable }) {
             ))}
           </div>
         </details>
+      )}
+      {nextPhase && (
+        <div className="row noprint">
+          {canFinish && phase.when !== 'if-needed' && (
+            <button className="primary" onClick={async () => (await finishAll()) && open(nextPhase.id)}>
+              {allText}, then go to the next part
+            </button>
+          )}
+          <button onClick={() => open(nextPhase.id)}>Next: {nextPhase.title}</button>
+        </div>
       )}
     </section>
   );
@@ -162,7 +211,7 @@ function StepText({ step: s }) {
   );
 }
 
-function Step({ step: s, act, editable, isNext, openAtFirst, suffix }) {
+function Step({ step: s, timeZone, act, editable, chosen, choose, isNext, openAtFirst, suffix }) {
   const { status, say } = useApp();
   const [toggled, setToggled] = useState(null); // null: follow openAtFirst
   const [draft, setDraft] = useState(null); // a comment that is not saved yet
@@ -196,19 +245,39 @@ function Step({ step: s, act, editable, isNext, openAtFirst, suffix }) {
     <li
       className={`step ${finished ? 'finished' : ''} ${isNext ? 'next' : ''} ${s.status === 'failed' ? 'failed' : ''}`}
     >
-      <button className="line" aria-expanded={open} onClick={() => setToggled(!open)}>
-        <StepIcon status={s.status} />
-        <span className="mono id">{s.id}</span>
-        <span className="name">
-          {s.title}
-          {suffix && `: ${suffix}`}
-        </span>
-        {s.tbd && <State kind="warn">{s.missing ? 'No document' : 'Has TBD'}</State>}
-        <span className="small muted who">
-          {s.status !== 'todo' && [status.labels.step[s.status], s.by, fmtTime(s.at)].filter(Boolean).join(', ')}
-        </span>
-        <Arrow size={16} aria-hidden="true" className="noprint" />
-      </button>
+      <div className="with-tick">
+        {editable && (
+          <input
+            type="checkbox"
+            className="noprint"
+            aria-label={`Select ${s.id} ${s.title}`}
+            disabled={!isOpen(s)}
+            checked={chosen && isOpen(s)}
+            onChange={(e) => choose(s.key, e.target.checked)}
+          />
+        )}
+        <button className="line" aria-expanded={open} onClick={() => setToggled(!open)}>
+          <StepIcon status={s.status} />
+          <span className="mono id">{s.id}</span>
+          <span className="name">
+            {s.title}
+            {suffix && `: ${suffix}`}
+          </span>
+          {s.tbd && <State kind="warn">{s.missing ? 'No document' : 'Has TBD'}</State>}
+          {s.status !== 'todo' && (
+            <span className={`signed ${s.status}`}>
+              {[
+                status.labels.step[s.status],
+                s.by && `${s.status === 'done' ? 'signed off' : 'recorded'} by ${s.by}`,
+                fmtTime(s.at, timeZone),
+              ]
+                .filter(Boolean)
+                .join(', ')}
+            </span>
+          )}
+          <Arrow size={16} aria-hidden="true" className="noprint" />
+        </button>
+      </div>
       {open && (
         <div className="content">
           <StepText step={s} />

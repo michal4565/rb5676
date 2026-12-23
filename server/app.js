@@ -3,6 +3,8 @@ import path from 'node:path';
 import express from 'express';
 import { ROOT } from './config.js';
 import { DEFAULT_CATALOG, DEFAULT_SETTINGS } from './catalog.js';
+import { watchDocumentsFolder } from './documents/folder.js';
+import { refreshPrepared } from './runbook/refresh.js';
 import { addAuth } from './auth/routes.js';
 import { RunbookView } from './runbook/view.js';
 import { addSettingsRoutes } from './routes/settings.js';
@@ -50,6 +52,10 @@ export async function createApp({ store, config }) {
     catalog: () => store.get('app', 'catalog')?.items || DEFAULT_CATALOG,
   };
   shared.view = new RunbookView(shared);
+  // After a document changed. The runbooks that are still being prepared then follow.
+  shared.documentsChanged = () => refreshPrepared(shared);
+  await shared.documentsChanged();
+  watchDocumentsFolder(store, config, shared.documentsChanged);
 
   shared.people = await addAuth(api, shared); // everything below needs a sign-in
   api.use(readBody);

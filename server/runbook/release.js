@@ -1,5 +1,6 @@
 // Checks the release details that a person sends, and keeps only what is known.
 import { ENVS, changeNumber, dateOrEmpty, dateTimeOrEmpty, fail, list, oneOf, str } from '../helpers.js';
+import { timeZoneOrEmpty } from '../time.js';
 import { redactDeep } from '../redact.js';
 import { newTarget } from './analyse.js';
 
@@ -62,9 +63,9 @@ export function cleanRelease(sent, catalog, oldRelease = {}) {
     validation: texts(b.validation, 1000).slice(0, 40),
     deployer: str(b.deployer, 120),
     secondDeployer: str(b.secondDeployer, 120),
-    backoutOwner: str(b.backoutOwner, 120),
     processOwner: str(b.processOwner, 120),
     dates: Object.fromEntries(['dev', 'prCall', 'uat', 'prod'].map((key) => [key, dateOrEmpty(b.dates?.[key])])),
+    timeZone: timeZoneOrEmpty(b.timeZone),
     windowStart: dateTimeOrEmpty(b.windowStart),
     windowEnd: dateTimeOrEmpty(b.windowEnd),
     database: {
