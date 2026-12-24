@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { Check } from 'lucide-react';
 import { Field, Note, Section, State, fmtDate, fmtWindow, useLoad } from './lib.jsx';
+import { Findings } from './findings.jsx';
 import { TimeZoneSelect, myTimeZone } from './time-zone.jsx';
 import { ServicePicker } from './services.jsx';
 import { Procedure } from './procedures.jsx';
@@ -57,7 +58,7 @@ function whatText(targets) {
 }
 
 // ---- 1. What is deployed
-function What({ release: r, setRelease }) {
+function What({ release: r, setRelease, findings, notes }) {
   const services = useLoad('/catalog');
   const setTargets = (targets) => setRelease({ ...r, targets });
   const move = (index, by) => {
@@ -84,31 +85,41 @@ function What({ release: r, setRelease }) {
   };
   // A service that stays chosen keeps everything that was entered for it.
   const choose = (ids) => setTargets(ids.map((id) => r.targets.find((t) => t.id === id) || newTarget(id)));
+  const ids = r.targets.map((t) => t.id);
+  // Services go before RHDH, because that is the deployment order.
+  const add = (id) => {
+    const target = newTarget(id);
+    const firstRhdh = r.targets.findIndex((t) => t.kind === 'rhdh');
+    const at = target.kind === 'service' && firstRhdh >= 0 ? firstRhdh : r.targets.length;
+    setTargets(r.targets.toSpliced(at, 0, target));
+  };
   return (
-    <Section
-      title="What is being deployed?"
-      about={`${whatText(r.targets)}. They are deployed in this order.`}
-      actions={
-        services.data && <ServicePicker services={services.data} chosen={r.targets.map((t) => t.id)} onDone={choose} />
-      }
-    >
-      {!r.targets.length && (
-        <Note kind="warn" title="Nothing is chosen yet">
-          Choose RHDH, one or more services, or both.
-        </Note>
-      )}
-      {r.targets.map((t, i) => (
-        <Target
-          key={t.id}
-          target={t}
-          place={i + 1}
-          set={(next) => setTargets(r.targets.map((x, j) => (j === i ? next : x)))}
-          remove={() => setTargets(r.targets.filter((_, j) => j !== i))}
-          up={i > 0 && (() => move(i, -1))}
-          down={i < r.targets.length - 1 && (() => move(i, 1))}
-        />
-      ))}
-    </Section>
+    <>
+      {findings && services.data && <Findings findings={findings} chosen={ids} onAdd={add} />}
+      {notes}
+      <Section
+        title="What is being deployed?"
+        about={`${whatText(r.targets)}. They are deployed in this order.`}
+        actions={services.data && <ServicePicker services={services.data} chosen={ids} onDone={choose} />}
+      >
+        {!r.targets.length && (
+          <Note kind="warn" title="Nothing is chosen yet">
+            Choose RHDH, one or more services, or both.
+          </Note>
+        )}
+        {r.targets.map((t, i) => (
+          <Target
+            key={t.id}
+            target={t}
+            place={i + 1}
+            set={(next) => setTargets(r.targets.map((x, j) => (j === i ? next : x)))}
+            remove={() => setTargets(r.targets.filter((_, j) => j !== i))}
+            up={i > 0 && (() => move(i, -1))}
+            down={i < r.targets.length - 1 && (() => move(i, 1))}
+          />
+        ))}
+      </Section>
+    </>
   );
 }
 

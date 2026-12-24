@@ -145,19 +145,25 @@ async function fetchRoot(conf, key) {
   }
 }
 
-/** The release ticket and every ticket it links to or mentions. */
-export async function fetchRelease(conf, key, extraKeys = []) {
+/** The release ticket, every ticket it names or links to, and the subtasks of those tickets. */
+export async function fetchRelease(conf, key) {
   const root = await fetchRoot(conf, key);
   const wanted = [
     ...new Set([
-      ...root.links.map((l) => l.key),
       ...findKeys(root.description),
+      ...root.links.map((l) => l.key),
       ...Object.values(root.fields).flatMap(findKeys),
-      ...extraKeys,
     ]),
   ].filter((k) => k !== root.key);
-  const { issues, warnings } = await fetchMany(conf, wanted);
-  return { root, issues, warnings };
+  const first = await fetchMany(conf, wanted);
+  // A developer often writes the secret or the setting in a subtask.
+  const parents = new Map();
+  for (const issue of first.issues)
+    for (const { key: sub, rel } of issue.links)
+      if (rel === 'subtask' && sub !== root.key && !wanted.includes(sub)) parents.set(sub, issue.key);
+  const second = await fetchMany(conf, [...parents.keys()]);
+  const subtasks = second.issues.map((i) => ({ ...i, parent: parents.get(i.key) }));
+  return { root, issues: [...first.issues, ...subtasks], warnings: [...first.warnings, ...second.warnings] };
 }
 
 export async function fetchMany(conf, keys, limit = 60) {

@@ -96,8 +96,9 @@ export function NewRelease() {
       setRelease(answer.draft);
       if (answer.jiraEmail) setSource((now) => ({ ...now, jiraEmail: answer.jiraEmail }));
       recent.reload();
-      // Straight to the first question when everything could be read.
-      if (answer.draft && !answer.errors.length) setStep('what');
+      // Straight to the first question when the release ticket could be read. The page only adds details.
+      const isRead = answer.draft?.findings || (answer.draft && !answer.errors.length);
+      if (isRead && !sectionId) setStep('what');
     }
   };
   const startAgain = () => {
@@ -128,6 +129,20 @@ export function NewRelease() {
         <Note>Your access level is Reader. Making a runbook needs the level Editor.</Note>
       </Page>
     );
+  const errors = found?.errors.map((e) => (
+    <Note key={e.source + e.message} kind="bad" title={e.source} role="alert">
+      {e.message}
+    </Note>
+  ));
+  const warnings = found?.warnings.length > 0 && (
+    <Note kind="warn" title="Please check">
+      <ul>
+        {found.warnings.map((w) => (
+          <li key={w}>{w}</li>
+        ))}
+      </ul>
+    </Note>
+  );
   const mustPaste = !status.jira || !status.confluence || source.jiraText || source.confluenceText;
   return (
     <Page
@@ -136,7 +151,21 @@ export function NewRelease() {
       about="Answer a few questions. The app then puts the whole runbook together."
       actions={(found || release) && <button onClick={startAgain}>Start again</button>}
     >
-      <Wizard first="find" release={release} setRelease={setRelease} step={step} setStep={setStep} onSave={create}>
+      <Wizard
+        first="find"
+        release={release}
+        setRelease={setRelease}
+        findings={found?.draft?.findings}
+        notes={
+          <>
+            {errors}
+            {warnings}
+          </>
+        }
+        step={step}
+        setStep={setStep}
+        onSave={create}
+      >
         <Section title="Which release is it?" about="What you enter is remembered for next time.">
           {entries.length > 1 && (
             <div className="recent">
@@ -158,6 +187,9 @@ export function NewRelease() {
               read();
             }}
           >
+            <p className="muted small">
+              The release ticket decides what is deployed. The app reads it, then opens every Jira ID in it.
+            </p>
             <div className="fields fill">
               <Field label="Jira ticket number (RFP)" hint={status.jiraAddress && `From ${status.jiraAddress}`}>
                 {input('jiraKey', { placeholder: 'ABC-12345' })}
@@ -167,6 +199,12 @@ export function NewRelease() {
                   {input('jiraEmail', { type: 'email', placeholder: 'first.last@company.com' })}
                 </Field>
               )}
+            </div>
+            <h3>More details from Confluence (optional)</h3>
+            <p className="muted small">
+              Adds branches, test results and dates that the ticket leaves out. It never adds a service by itself.
+            </p>
+            <div className="fields fill">
               <Field
                 label="Confluence page number"
                 hint={status.confluenceAddress && `From ${status.confluenceAddress}. A page link works too.`}
@@ -207,11 +245,8 @@ export function NewRelease() {
           </form>
         </Section>
 
-        {found?.errors.map((e) => (
-          <Note key={e.source + e.message} kind="bad" title={e.source} role="alert">
-            {e.message}
-          </Note>
-        ))}
+        {errors}
+        {warnings}
         {found?.sections.length > 0 && (
           <Section>
             <Field label="Part of the Confluence page">
@@ -243,21 +278,23 @@ export function NewRelease() {
           </div>
         )}
       </Wizard>
-      {['find', 'what'].includes(step) && found?.warnings.length > 0 && (
-        <Note kind="warn" title="Please check">
-          <ul>
-            {found.warnings.map((w) => (
-              <li key={w}>{w}</li>
-            ))}
-          </ul>
-        </Note>
-      )}
     </Page>
   );
 }
 
 /** The questions, with the list of them on top. The children are the extra first question of a new release. */
-function Wizard({ first, release, setRelease, step, setStep, onSave, saveLabel = 'Create the runbook', children }) {
+function Wizard({
+  first,
+  release,
+  setRelease,
+  findings,
+  notes,
+  step,
+  setStep,
+  onSave,
+  saveLabel = 'Create the runbook',
+  children,
+}) {
   const steps = first ? [[first, 'Find the release'], ...STEPS] : STEPS;
   const ids = steps.map(([id]) => id);
   const now = release && ids.includes(step) ? step : ids[0];
@@ -276,6 +313,8 @@ function Wizard({ first, release, setRelease, step, setStep, onSave, saveLabel =
             step={now}
             release={release}
             setRelease={setRelease}
+            findings={findings}
+            notes={notes}
             go={go}
             back={ids[ids.indexOf(now) - 1]}
             next={ids[ids.indexOf(now) + 1]}

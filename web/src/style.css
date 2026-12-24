@@ -1207,6 +1207,36 @@ dialog::backdrop {
   height: 18px;
   margin: 0;
 }
+.says {
+  display: grid;
+  margin: 0;
+}
+.says > div {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 16px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.says dt {
+  font-weight: 600;
+}
+.says dd {
+  margin: 0;
+}
+.says dd > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.says + details {
+  margin-top: 14px;
+}
+.offered {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
 .guide {
   display: grid;
   grid-template-columns: 230px minmax(0, 1fr);

@@ -155,10 +155,14 @@ export const issues = {
     'DEMO-500',
     'RFP: Orion release 12/29',
     [
+      'Deployable Service: OneApproval Service, CIMS Service, Orion Services, Workspace Manager and RHDH',
       'Deploy Owner: Pat',
       'Database update: No',
       'Workspace Manager: vault update is required for WS_MANAGER_TOKEN',
-      'See DEMO-600',
+      'Jira(PR) List :',
+      'DEMO-759 : Java updates',
+      'DEMO-191 : Container image remediation',
+      'DEMO-600 : New devspaces plugin',
     ],
     {
       customfield_1: { value: 'Yes' },

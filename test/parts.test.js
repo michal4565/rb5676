@@ -18,7 +18,8 @@ import { neededProcedures } from '../server/runbook/needs.js';
 import { outlineOf } from '../server/runbook/outline.js';
 import { linker } from '../server/runbook/links.js';
 import { dateText, dayIn, momentText, timeZoneOrEmpty, windowText } from '../server/time.js';
-import { buildDraft, extractPlugins, readFlags } from '../server/runbook/analyse.js';
+import { buildDraft } from '../server/runbook/draft.js';
+import { extractPlugins, readFlags } from '../server/runbook/analyse.js';
 import { DEFAULT_CATALOG as catalog, DEFAULT_SETTINGS as settings, matchName } from '../server/catalog.js';
 import { stepDoc, numberedDoc, pageStorage, issues, rfp, SHA } from './fixtures.js';
 
@@ -347,6 +348,7 @@ test('change flags: yes, no and unclear', () => {
   const v = (t) => Object.fromEntries(Object.entries(readFlags(t, 'x')).map(([k, f]) => [k, f.value]));
   assert.deepEqual(v('Secret/Config Update: Yes'), { config: 'yes', secret: 'yes' });
   assert.deepEqual(v('Database update: N/A'), { database: 'no' });
+  assert.deepEqual(v('api_token: [REMOVED: secret]'), {}, 'a removed token is not a change');
   assert.deepEqual(v('vault update is required'), { secret: 'yes' });
   assert.deepEqual(v('No config change.'), { config: 'no' });
   assert.deepEqual(v('Tops DB Service\nhttps://x.example/config/new-url'), {});
@@ -570,4 +572,134 @@ test('the table of file names in the guide is true', async () => {
     const all = role.startsWith('rhdh-') ? 'RHDH' : 'All services';
     assert.deepEqual([ROLES[role], names || all], [usedFor, who], name);
   }
+});
+
+// ---- The release ticket (RFP) is the source of truth
+const ticket = (key, summary, lines = [], extra = {}) => ({
+  ...normaliseIssue({ key, fields: { summary, components: [], comment: { comments: [] }, ...extra } }),
+  description: lines.join('\n'),
+});
+const read = (lines, issues = [], conf = null) =>
+  buildDraft({ jira: { root: ticket('REL-1', 'Release', lines), issues }, conf, catalog, settings });
+const idsOf = (d) => d.targets.map((t) => t.id);
+const answersOf = (d) =>
+  Object.fromEntries(
+    Object.entries(d.findings.answers).map(([k, a]) => [k, [a.value, a.services.join()].join(' ').trim()]),
+  );
+
+test('the RFP names no service: its Jira IDs are opened to find them', () => {
+  const d = read(
+    [
+      'Release Branch : main',
+      'Jira(PR) List :',
+      '1. APP-1 - Faster approval list',
+      'APP-2 (https://jira.example.com/browse/APP-2) : Sync of devices',
+      'https://jira.example.com/browse/APP-3 : New page',
+      'Secret/Config Update : Yes',
+      'Restart Required : Yes',
+    ],
+    [
+      ticket('APP-1', 'Faster list', ['PR https://git.example.com/org/000001.orion.oneapproval/pull/7']),
+      ticket('APP-2', 'Sync of devices', ['The CIMS sync is slow.', 'Rotate the vault secret CIMS_API_TOKEN']),
+      ticket('APP-3', 'New page', ['Uses @orion/plugin-pages@2.0.0']),
+      { ...ticket('APP-9', 'Prepare settings', ['Add the config variable PAGE_LIMIT']), parent: 'APP-1' },
+    ],
+  );
+  assert.deepEqual(idsOf(d), ['oneapproval', 'cims-services', 'rhdh']);
+  assert.deepEqual(
+    d.items.map((i) => [i.jira[0], i.feature, i.targets.join()]),
+    [
+      ['APP-1', 'Faster approval list', 'oneapproval'],
+      ['APP-2', 'Sync of devices', 'cims-services'],
+      ['APP-3', 'New page', 'rhdh'],
+    ],
+  );
+  assert.deepEqual(answersOf(d), {
+    config: 'yes OneApproval Service', // from the subtask
+    secret: 'yes CIMS Service',
+    database: 'unknown',
+    restart: 'yes RHDH (Orion portal),OneApproval Service,CIMS Service',
+  });
+  const variables = Object.fromEntries(
+    d.targets.map((t) => [t.id, t.variables.map((v) => [v.name, v.type, v.sensitive])]),
+  );
+  assert.deepEqual(variables, {
+    oneapproval: [['PAGE_LIMIT', 'A', false]],
+    'cims-services': [['CIMS_API_TOKEN', 'C', true]],
+    rhdh: [],
+  });
+  assert.match(d.findings.services[0].why + d.findings.services[1].why, /APP-/);
+});
+
+test('details below "Secret/Config Update" go to the right service, up to the next label', () => {
+  const d = read([
+    'Deployable Service : OneApproval, CIMS and Workspace Manager',
+    'Secret/Config Update : Yes, details below',
+    '- CIMS Service: CIMS_URL and CIMS_PASSWORD',
+    'Workspace Manager:',
+    '- WS_TIMEOUT',
+    'Validation after successful deployment :',
+    '1. Check OneApproval with TEST_USER',
+  ]);
+  assert.deepEqual(idsOf(d), ['workspace-manager', 'oneapproval', 'cims-services']);
+  assert.deepEqual(answersOf(d).config, 'yes Workspace Manager,CIMS Service');
+  assert.deepEqual(answersOf(d).secret, 'yes CIMS Service');
+  assert.deepEqual(
+    d.targets.map((t) => t.variables.map((v) => v.name)),
+    [['WS_TIMEOUT'], [], ['CIMS_URL', 'CIMS_PASSWORD']],
+  );
+});
+
+test('a No in the RFP is followed, and a Jira ID that says otherwise is reported', () => {
+  const lines = ['Deployable Service : CIMS Service', 'Jira(PR) List : APP-1', 'Database update : No'];
+  const issues = [ticket('APP-1', 'New report', ['Create a new vault secret', 'Run the SQL script to add a table'])];
+  let d = read([...lines, 'Secret/Config Update : No'], issues);
+  assert.deepEqual(d.targets[0].flags, { config: false, secret: false, restart: false });
+  assert.equal(d.database.needed, false);
+  assert.match(d.warnings.join('\n'), /REL-1 says no secret change, but APP-1 says: "Create a new vault secret"/);
+  assert.match(d.warnings.join('\n'), /REL-1 says no database change, but APP-1/);
+  d = read(lines, issues);
+  assert.equal(d.targets[0].flags.secret, true, 'when the RFP says nothing, the Jira ID decides');
+});
+
+test('what stays open is asked, never guessed', () => {
+  const lines = ['Deployable Service : CIMS and OneApproval', 'Secret/Config Update : Yes'];
+  let d = read([...lines, 'Jira list :', 'APP-1 : Small fixes'], [ticket('APP-1', 'Small fixes')]);
+  assert.deepEqual([answersOf(d).config, answersOf(d).secret], ['yes', 'yes']);
+  assert.ok(d.targets.every((t) => !t.flags.config && !t.flags.secret));
+  assert.match(d.warnings.join('\n'), /not for which service/);
+  assert.match(d.warnings.join('\n'), /APP-1 \(Small fixes\) does not say which service/);
+  d = read(['Deployable Service : CIMS', 'Secret/Config Update : Yes']);
+  assert.deepEqual(
+    [d.targets[0].flags.config, d.targets[0].flags.secret],
+    [true, true],
+    'one service: both are ticked',
+  );
+});
+
+test('the Confluence page adds details, and never a service or a change', () => {
+  const page = readPage(pageFromText(pageStorage), { query: '12/29' });
+  const conf = { page: {}, ...page };
+  const lines = [
+    'Deployable Service : CIMS Service',
+    'PROD Release Date : 30 Dec 2026',
+    'Jira(PR) List :',
+    'DEMO-759 : Java updates',
+  ];
+  const d = read(lines, [ticket('DEMO-759', 'Java updates')], conf);
+  assert.deepEqual(idsOf(d), ['cims-services']);
+  assert.deepEqual(
+    d.items.map((i) => i.jira[0]),
+    ['DEMO-759'],
+  );
+  assert.deepEqual([d.items[0].assignee, d.targets[0].branch, d.targets[0].prs.length], ['Alex', 'main', 1]);
+  assert.deepEqual([d.dates.prod, d.dates.uat], ['2026-12-30', '2026-12-22']);
+  assert.deepEqual(
+    d.findings.suggestions.map((s) => s.id).sort(),
+    ['oneapproval', 'orion-services'],
+    'offered, not added',
+  );
+  const warnings = d.warnings.join('\n');
+  assert.match(warnings, /PROD release 2026-12-30, the Confluence page says 2026-12-29/);
+  assert.match(warnings, /also lists DEMO-191/);
 });

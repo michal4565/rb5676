@@ -3,7 +3,7 @@ import { fail, str } from '../helpers.js';
 import { fetchMany, fetchRelease, normaliseIssue } from '../sources/jira.js';
 import { signInToJira } from '../sources/jira-email.js';
 import { fetchPage, pageFromText, readPage } from '../sources/confluence.js';
-import { buildDraft } from '../runbook/analyse.js';
+import { buildDraft } from '../runbook/draft.js';
 import { redactDeep } from '../redact.js';
 import { remember } from './recent.js';
 
@@ -71,10 +71,14 @@ export function addImportRoutes(api, { store, config, settings, catalog }) {
     const rootKey = str(b.jiraKey).toUpperCase();
     const keysOnPage = [...new Set(conf?.release?.items.flatMap((i) => i.jira) || [])];
     if (b.jiraText?.trim()) jira = await attempt('Jira', async () => parsePastedJira(b.jiraText, rootKey));
-    else if (rootKey) jira = await attempt('Jira', async () => fetchRelease(await signIn(), rootKey, keysOnPage));
+    else if (rootKey) jira = await attempt('Jira', async () => fetchRelease(await signIn(), rootKey));
     else if (keysOnPage.length && config.jira.token)
       jira = await attempt('Jira', async () => ({ root: null, ...(await fetchMany(await signIn(), keysOnPage)) }));
     warnings.push(...(jira?.warnings || []));
+    if (rootKey && conf?.release && !jira?.root)
+      warnings.push(
+        `${rootKey} could not be read, so this comes from the Confluence page only. Check every service, or read the ticket again.`,
+      );
 
     // Remembered even when something failed, so a small mistake can be corrected without typing it all again.
     await remember(store, req.user, b, jira?.root?.summary || conf?.section?.title);

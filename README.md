@@ -29,12 +29,18 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 
 ## Each release
 
-1. **Releases, New release**. Enter the Jira ticket number, the Confluence page number and a text to look for, such as `December 29`. The app remembers them for next time.
+1. **Releases, New release**. Enter the Jira ticket number of the release ticket (RFP). The app remembers it for next time.
+
+   **The release ticket is the source of truth.** The app reads its description, opens every Jira ID in it, and shows what it understood: which services are deployed, and whether the configuration, a secret or the database changes, for which service, and why. A "No" in the release ticket is followed. If a Jira ID says something else, the app tells you.
+
+   **Confluence is optional.** Enter the page number and a text to look for, such as `December 29`. The page adds branches, test results and dates. It never adds a service or a change: what only the page names is offered as a button.
+
+   What the app reads best in the release ticket, one on each line: `Deployable Service : names`, `Jira(PR) List :` with one `ABC-123 : short text` on each line below it, `Secret/Config Update : Yes` with the names below it, such as `- CIMS Service: CIMS_URL`, `Database update : No`, `Restart Required : Yes`, `Release Branch : name`, `PROD Release Date : date`.
 
    **Jira e-mail** is filled in as first.last@`RUNBOOK_EMAIL_DOMAIN` for the person who signed in. Change it if Jira does not accept it: it must belong to the person who made the token. The one that works is kept for everybody.
 
    The page number is in Confluence under the menu "...", Page Information: the number after `pageId=`.
-2. Answer the questions. The app fills in what it found in Jira and Confluence.
+2. Answer the questions. The app fills in what it found.
    - **What is deployed**: the services and RHDH, in order.
    - **Vault, configuration, database**: yes or no for each. With yes, the app shows the steps it has. If there are none, or the document has a mistake, a red box says so: upload the Word file there, or write the steps.
    - **Change number, window, people**: also the downtime and the time zone.

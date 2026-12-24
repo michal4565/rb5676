@@ -16,12 +16,12 @@ The app only **reads** Jira and Confluence. It never deploys, never changes a cl
 ## How a runbook is made
 
 ```
-Word file ─ server/documents/to-html.js ─ steps.js ─ import.js ──────────┐
-                                                                         ├─ server/runbook/generate.js ─ saved runbook
-Jira, Confluence ─ server/sources/ ─ server/runbook/analyse.js + rfp.js ─┘                                    │
-                   (a person checks the result on the New release page)                                       │
-                                                                                                              │
-browser or Word file ─ server/runbook/view.js (fills <NAMES>, lists what is missing) ─────────────────────────┘
+Word file ─ server/documents/to-html.js ─ steps.js ─ import.js ─────────────────┐
+                                                                                ├─ server/runbook/generate.js ─ saved runbook
+Jira, Confluence ─ server/sources/ ─ server/runbook/draft.js + from-ticket.js ──┘                                     │
+                   (a person checks the result on the New release page)                                               │
+                                                                                                                      │
+browser or Word file ─ server/runbook/view.js (fills <NAMES>, lists what is missing) ─────────────────────────────────┘
 ```
 
 A saved runbook holds a copy of its steps, so a later change to a document does not change it. Saving **Edit release** builds it again; steps with the same key keep their progress.

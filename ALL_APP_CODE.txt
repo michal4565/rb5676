@@ -129,12 +129,12 @@ The app only **reads** Jira and Confluence. It never deploys, never changes a cl
 ## How a runbook is made
 
 ```
-Word file ─ server/documents/to-html.js ─ steps.js ─ import.js ──────────┐
-                                                                         ├─ server/runbook/generate.js ─ saved runbook
-Jira, Confluence ─ server/sources/ ─ server/runbook/analyse.js + rfp.js ─┘                                    │
-                   (a person checks the result on the New release page)                                       │
-                                                                                                              │
-browser or Word file ─ server/runbook/view.js (fills <NAMES>, lists what is missing) ─────────────────────────┘
+Word file ─ server/documents/to-html.js ─ steps.js ─ import.js ─────────────────┐
+                                                                                ├─ server/runbook/generate.js ─ saved runbook
+Jira, Confluence ─ server/sources/ ─ server/runbook/draft.js + from-ticket.js ──┘                                     │
+                   (a person checks the result on the New release page)                                               │
+                                                                                                                      │
+browser or Word file ─ server/runbook/view.js (fills <NAMES>, lists what is missing) ─────────────────────────────────┘
 ```
 
 A saved runbook holds a copy of its steps, so a later change to a document does not change it. Saving **Edit release** builds it again; steps with the same key keep their progress.
@@ -246,12 +246,18 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 
 ## Each release
 
-1. **Releases, New release**. Enter the Jira ticket number, the Confluence page number and a text to look for, such as `December 29`. The app remembers them for next time.
+1. **Releases, New release**. Enter the Jira ticket number of the release ticket (RFP). The app remembers it for next time.
+
+   **The release ticket is the source of truth.** The app reads its description, opens every Jira ID in it, and shows what it understood: which services are deployed, and whether the configuration, a secret or the database changes, for which service, and why. A "No" in the release ticket is followed. If a Jira ID says something else, the app tells you.
+
+   **Confluence is optional.** Enter the page number and a text to look for, such as `December 29`. The page adds branches, test results and dates. It never adds a service or a change: what only the page names is offered as a button.
+
+   What the app reads best in the release ticket, one on each line: `Deployable Service : names`, `Jira(PR) List :` with one `ABC-123 : short text` on each line below it, `Secret/Config Update : Yes` with the names below it, such as `- CIMS Service: CIMS_URL`, `Database update : No`, `Restart Required : Yes`, `Release Branch : name`, `PROD Release Date : date`.
 
    **Jira e-mail** is filled in as first.last@`RUNBOOK_EMAIL_DOMAIN` for the person who signed in. Change it if Jira does not accept it: it must belong to the person who made the token. The one that works is kept for everybody.
 
    The page number is in Confluence under the menu "...", Page Information: the number after `pageId=`.
-2. Answer the questions. The app fills in what it found in Jira and Confluence.
+2. Answer the questions. The app fills in what it found.
    - **What is deployed**: the services and RHDH, in order.
    - **Vault, configuration, database**: yes or no for each. With yes, the app shows the steps it has. If there are none, or the document has a mistake, a red box says so: upload the Word file there, or write the steps.
    - **Change number, window, people**: also the downtime and the time zone.
@@ -511,6 +517,21 @@ Put the service first, then what the document is for. Capital letters, spaces, d
 
 The steps of a service only appear when that service is in the release.
 
+## What the release ticket decides
+
+The release ticket (RFP) is the source of truth. The app reads its description, then opens every Jira ID in it.
+
+| Question | Where the answer comes from |
+|---|---|
+| Which services? | The line "Deployable Service" in the release ticket. Without it, the Jira IDs: their pull requests, components and text |
+| Does the configuration, a secret or the database change? | The release ticket first, then its Jira IDs |
+| For which service, and which names? | The lines that name a service or a variable, such as `CIMS Service: CIMS_URL` |
+| Branches, test results, missing dates | The Confluence page. It never adds a service by itself |
+
+- A "No" in the release ticket is followed. If a Jira ID says otherwise, you see it under **Please check**.
+- If the ticket says "Yes" but not for which service, the app asks you.
+- A service is only found when its name is in your list under **Settings**.
+
 ## Services: add, change, remove
 
 **Add.** Fill in at least the name. The other fields fill in the commands in the steps, so a runbook shows the real deployment name and repository. A document that was waiting for this service is used at once.
@@ -586,6 +607,7 @@ Text inside a picture cannot be read, so write a command as text too. The app re
 ## What is new
 
 **December 2026**
+- The release ticket (RFP) decides what is deployed. The app opens every Jira ID in it and shows what it understood, with the reason.
 - A document can be for one service. The file name says which one.
 - The word Special in a file name adds steps after the general ones.
 - A file that is taken out of the `documents` folder is no longer used.
@@ -4657,6 +4679,14 @@ export function matchText(catalog, text) {
   );
 }
 
+/** Every service that a line of text names, also in short: "CIMS", "One Approval", "plugins". */
+export function servicesIn(catalog, text) {
+  const { found } = takeServices(catalog, text);
+  const portal = catalog.find((e) => e.kind === 'rhdh');
+  if (portal && !found.includes(portal) && /\b(rhdh|plugins?)\b/i.test(text)) found.push(portal);
+  return catalog.filter((e) => found.includes(e));
+}
+
 /server/config.js
 // Every setting comes from environment variables (the .env file). See .env.example.
 import path from 'node:path';
@@ -6078,7 +6108,7 @@ import { fail, str } from '../helpers.js';
 import { fetchMany, fetchRelease, normaliseIssue } from '../sources/jira.js';
 import { signInToJira } from '../sources/jira-email.js';
 import { fetchPage, pageFromText, readPage } from '../sources/confluence.js';
-import { buildDraft } from '../runbook/analyse.js';
+import { buildDraft } from '../runbook/draft.js';
 import { redactDeep } from '../redact.js';
 import { remember } from './recent.js';
 
@@ -6146,10 +6176,14 @@ export function addImportRoutes(api, { store, config, settings, catalog }) {
     const rootKey = str(b.jiraKey).toUpperCase();
     const keysOnPage = [...new Set(conf?.release?.items.flatMap((i) => i.jira) || [])];
     if (b.jiraText?.trim()) jira = await attempt('Jira', async () => parsePastedJira(b.jiraText, rootKey));
-    else if (rootKey) jira = await attempt('Jira', async () => fetchRelease(await signIn(), rootKey, keysOnPage));
+    else if (rootKey) jira = await attempt('Jira', async () => fetchRelease(await signIn(), rootKey));
     else if (keysOnPage.length && config.jira.token)
       jira = await attempt('Jira', async () => ({ root: null, ...(await fetchMany(await signIn(), keysOnPage)) }));
     warnings.push(...(jira?.warnings || []));
+    if (rootKey && conf?.release && !jira?.root)
+      warnings.push(
+        `${rootKey} could not be read, so this comes from the Confluence page only. Check every service, or read the ticket again.`,
+      );
 
     // Remembered even when something failed, so a small mistake can be corrected without typing it all again.
     await remember(store, req.user, b, jira?.root?.summary || conf?.section?.title);
@@ -6718,10 +6752,8 @@ export function addSettingsRoutes(api, { store, config, settings, catalog, activ
 }
 
 /server/runbook/analyse.js
-// Reads the Jira and Confluence data and proposes what the release contains.
-// Every guess keeps the text it came from, so a person can confirm it.
-import { matchName, matchText } from '../catalog.js';
-import { readRfp } from './rfp.js';
+// Reads facts out of the text of a ticket or a page: changes that are needed, plugin versions, dates, pull requests.
+// Every fact keeps the text it came from, so a person can confirm it.
 
 export const TOPICS = ['config', 'secret', 'database', 'restart'];
 const TOPIC_RE = {
@@ -6749,7 +6781,11 @@ export function readFlags(text, from) {
     }
   };
   for (const raw of String(text || '').split('\n')) {
-    const line = raw.replace(/https?:\/\/\S+/g, '').trim();
+    // "[REMOVED: secret]" was put there by redact.js. It does not mean that a secret changes.
+    const line = raw
+      .replace(/https?:\/\/\S+/g, '')
+      .replace(/\[REMOVED: [a-z ]+\]/g, '')
+      .trim();
     if (!line || line.length > 1000) continue;
     const pair = line.match(/^[-*\s]*([^:|]{2,80}?)\s*[:|]\s*(.+)$/);
     for (const t of TOPICS) {
@@ -6763,17 +6799,6 @@ export function readFlags(text, from) {
   }
   return out;
 }
-
-const mergeFlags = (a, b) => {
-  for (const [t, f] of Object.entries(b)) {
-    if (!a[t]) a[t] = structuredClone(f);
-    else {
-      if (RANK[f.value] > RANK[a[t].value]) a[t].value = f.value;
-      a[t].evidence.push(...f.evidence);
-    }
-  }
-  return a;
-};
 
 export const INTEGRITY = /^sha512-[A-Za-z0-9+/]{86}==$/;
 export function extractPlugins(text) {
@@ -6825,16 +6850,16 @@ export function isoDate(s) {
   return i >= 0 ? `${m[3]}-${String(i + 1).padStart(2, '0')}-${m[1].padStart(2, '0')}` : '';
 }
 
-const issueText = (i) =>
+export const issueText = (i) =>
   [
     i.summary,
     i.description,
     ...Object.entries(i.fields || {}).map(([k, v]) => `${k}: ${v}`),
     ...(i.comments || []).map((c) => c.text),
   ].join('\n');
-const repoOf = (u) => u.match(/\/([^/]+)\/pull(?:-requests)?\/\d+/)?.[1] || '';
+export const repoOf = (u) => u.match(/\/([^/]+)\/pull(?:-requests)?\/\d+/)?.[1] || '';
 const isPr = (u) => /\/pull(?:-requests)?\/\d+/.test(u);
-const prsIn = (t) => [...new Set((String(t).match(/https?:\/\/[^\s"'<>)\]]+/g) || []).filter(isPr))];
+export const prsIn = (t) => [...new Set((String(t).match(/https?:\/\/[^\s"'<>)\]]+/g) || []).filter(isPr))];
 
 export const newTarget = (c) => ({
   id: c.id,
@@ -6851,233 +6876,158 @@ export const newTarget = (c) => ({
   notes: '',
 });
 
-export function buildDraft({ jira, conf, catalog, settings }) {
-  const warnings = [];
-  const targets = new Map();
-  const target = (c) => {
-    if (!targets.has(c.id)) targets.set(c.id, newTarget(c));
-    return targets.get(c.id);
+// ---- What a ticket says about settings, secrets, the database and restarts, line by line
+const VARIABLE = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
+const SECRET_NAME = /TOKEN|SECRET|PASSW|PWD|CREDENTIAL|PRIVATE|API_?KEY|_KEY$|_PAT$/;
+const LABEL = /^[-*•\s]*([^:|]{2,80}?)\s*[:|]\s*(.*)$/;
+const BULLET = /^\s*(?:[-*•]|\d+[.)])\s+/;
+const CHANGED = /\b(updat|chang|rotat|modif|replac|renew)/i;
+const isSetting = (topic) => topic === 'config' || topic === 'secret';
+
+/**
+ * Returns [{ topic, value: 'yes' | 'no' | 'check', from, text, services, variables, shared }].
+ * findServices(line) names the services in a line. A "Secret/Config Update: Yes" also covers the lines below it,
+ * until the next label. shared: the line speaks of settings and secrets in one word, so it does not say which one.
+ */
+export function readStatements(text, from, findServices) {
+  const out = [];
+  let topics = null; // the question that the lines below still belong to
+  let heading = []; // "CIMS Service:" is for the lines below it
+  const add = (line, about, services, valueOf) => {
+    const names = [...new Set(line.match(VARIABLE) || [])];
+    const both = about.includes('config') && about.includes('secret');
+    // With both topics on one line, the names tell which one is meant.
+    const topicOf = (name) => (both ? (SECRET_NAME.test(name) ? 'secret' : 'config') : about.find(isSetting));
+    for (const topic of about) {
+      const value = valueOf(topic);
+      const mine = value === 'no' || !isSetting(topic) ? [] : names.filter((n) => topicOf(n) === topic);
+      if (both && isSetting(topic) && value !== 'no' && names.length && !mine.length) continue;
+      out.push({
+        topic,
+        value,
+        from,
+        text: line.slice(0, 240),
+        services,
+        shared: both && isSetting(topic) && !names.length,
+        variables: mine.map((name) => {
+          const sensitive = topic === 'secret' || SECRET_NAME.test(name);
+          return { name, type: CHANGED.test(line) ? 'C' : sensitive ? 'B' : 'A', sensitive, oldName: '', values: {} };
+        }),
+      });
+    }
   };
-  const issues = new Map([...(jira?.issues || [])].map((i) => [i.key, i]));
-  const root = jira?.root;
-  const rel = conf?.release;
-  const items = [];
-  const releaseFlags = {};
-  const seen = new Set();
-  const rfp = readRfp(root?.description);
-
-  // When the ticket names what is deployed, that list decides. A title that only mentions
-  // another service ("Field order in OneApproval") must not add that service.
-  const named = [
-    ...new Map(
-      rfp.services
-        .flatMap((s) => {
-          const exact = matchName(catalog, s);
-          const found = exact ? [exact] : matchText(catalog, s);
-          if (!found.length)
-            warnings.push(
-              `${root.key} deploys "${s}", but that name is not on your list of services. Choose it below.`,
-            );
-          return found;
-        })
-        .map((c) => [c.id, c]),
-    ).values(),
-  ];
-  const mentioned = new Map(); // services outside that list, and the tickets that mention them
-
-  const place = (it, issue) => {
-    const text = [it.feature, it.comments, issue ? `${issue.summary}\n${issue.components.join('\n')}` : ''].join('\n');
-    let found = it.services.map((s) => matchName(catalog, s)).filter(Boolean);
-    found.push(...it.prs.map((p) => matchName(catalog, repoOf(p))).filter(Boolean));
-    if (issue) found.push(...issue.components.map((s) => matchName(catalog, s)).filter(Boolean));
-    if (!found.length) found = matchText(catalog, text);
-    found = [...new Map(found.map((f) => [f.id, f])).values()];
-    if (!named.length || it.services.length) return found;
-    const inRelease = found.filter((f) => named.includes(f));
-    for (const f of found)
-      if (!named.includes(f)) mentioned.set(f.name, [...(mentioned.get(f.name) || []), it.jira[0]]);
-    return inRelease.length || named.length > 1 ? inRelease : named;
-  };
-
-  const addItem = (it, its) => {
-    const full = [it.feature, it.comments, it.dependency, ...its.map(issueText)].join('\n');
-    it.prs = [...new Set([...it.prs, ...its.flatMap((i) => prsIn(issueText(i)))])];
-    const where = place(it, its[0]);
-    it.targets = where.map((w) => w.id);
-    const flags = readFlags(full, it.jira[0] || it.feature.split('\n')[0]);
-    for (const c of where) {
-      const t = target(c);
-      t.jiras = [...new Set([...t.jiras, ...it.jira])];
-      const own = it.prs.filter((p) => matchName(catalog, repoOf(p))?.id === c.id);
-      t.prs = [...new Set([...t.prs, ...(own.length || where.length > 1 ? own : it.prs)])];
-      for (const k of ['config', 'secret', 'restart'])
-        if (flags[k]) {
-          if (flags[k].value !== 'no') t.flags[k] = true;
-          t.evidence.push(...flags[k].evidence.map((e) => ({ ...e, topic: k, value: flags[k].value })));
-        }
-      if (c.kind === 'rhdh')
-        t.plugins.push(...extractPlugins(full).filter((p) => !t.plugins.some((q) => q.package === p.package)));
-    }
-    if (flags.database) mergeFlags(releaseFlags, { database: flags.database });
-    if (!where.length)
-      warnings.push(
-        `"${(it.feature || it.jira[0]).split('\n')[0]}" could not be matched to RHDH or a service. Choose it below.`,
-      );
-    items.push(it);
-  };
-
-  for (const r of rel?.items || []) {
-    const its = r.jira.map((k) => issues.get(k)).filter(Boolean);
-    r.jira.forEach((k) => seen.add(k));
-    addItem({ ...r, feature: r.feature || its[0]?.summary || '', status: its[0]?.status || '' }, its);
-  }
-  // The "Jira(PR) List" of the ticket is the list of changes. Without one, every linked ticket is a change.
-  const listed = rfp.tickets.length ? rfp.tickets : [...issues.values()].map((i) => ({ key: i.key, title: i.summary }));
-  for (const { key, title } of listed) {
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const i = issues.get(key); // missing when that ticket could not be read; its title is still known
-    addItem(
-      {
-        feature: i?.summary || title,
-        jira: [key],
-        assignee: i?.assignee || '',
-        status: i?.status || '',
-        prs: [],
-        comments: '',
-        services: [],
-        dependency: '',
-        devQa: '',
-        uatQa: '',
-        signoff: '',
-        benefits: '',
-      },
-      i ? [i] : [],
-    );
-  }
-  const extra = [...issues.values()].filter((i) => !seen.has(i.key));
-  if (extra.length)
-    warnings.push(
-      `${root.key} is also linked to ${extra.map((i) => `${i.key} (${i.summary})`).join(', ')}. ${extra.length > 1 ? 'They are' : 'It is'} not in its Jira list, so not in the runbook.`,
-    );
-  for (const [name, keys] of mentioned)
-    warnings.push(
-      `${[...new Set(keys)].join(', ')} mentions ${name}, but the release ticket does not deploy it. Add it below if it is needed.`,
-    );
-
-  const dbWords = items.filter((i) => DB_WORDS.test(i.feature)).map((i) => i.jira[0] || i.feature);
-
-  const rootText = root ? issueText(root) : '';
-  if (root) {
-    for (const c of named) {
-      const t = target(c);
-      if (!t.jiras.length) t.jiras.push(root.key);
-    }
-    // Services named in components of the release ticket.
-    for (const c of root.components) {
-      const m = matchName(catalog, c);
-      if (m) target(m);
-    }
-    if (!items.length)
-      for (const c of matchText(catalog, `${root.summary}\n${root.description}`)) target(c).jiras.push(root.key);
-    const rh = catalog.find((c) => c.kind === 'rhdh');
-    const plugins = extractPlugins(rootText);
-    if (plugins.length && rh) {
-      const t = target(rh);
-      for (const p of plugins) if (!t.plugins.some((q) => q.package === p.package)) t.plugins.push(p);
-    }
-
-    const pending = {};
-    for (const line of rootText.split('\n')) {
-      const f = readFlags(line, root.key);
-      if (!Object.keys(f).length) continue;
-      if (f.database) mergeFlags(releaseFlags, { database: f.database });
-      const onLine = matchText(catalog, line).filter((c) => targets.has(c.id));
-      const to = onLine.length ? onLine : targets.size === 1 ? [...targets.values()] : [];
-      for (const k of ['config', 'secret', 'restart']) {
-        if (!f[k]) continue;
-        if (!to.length) {
-          mergeFlags(pending, { [k]: f[k] });
-          continue;
-        }
-        for (const c of to) {
-          const t = targets.get(c.id);
-          if (f[k].value !== 'no') t.flags[k] = true;
-          t.evidence.push(...f[k].evidence.map((e) => ({ ...e, topic: k, value: f[k].value })));
-        }
-      }
-    }
-    mergeFlags(releaseFlags, pending);
-    for (const [k, f] of Object.entries(pending)) {
-      if (f.value !== 'no')
-        warnings.push(
-          `${root.key} says a ${k === 'restart' ? 'restart' : `${k} change`} is needed but not for which service: "${f.evidence[0].text}". Tick it on the right service below.`,
-        );
-    }
-  }
-
-  for (const s of rel?.services || []) {
-    const c = matchName(catalog, s.name);
-    if (!c) {
-      warnings.push(`The service "${s.name}" on the Confluence page is not on your Services page.`);
+  const lines = String(text || '')
+    .split('\n')
+    .filter((l) => l.trim());
+  for (const [i, raw] of lines.entries()) {
+    const line = raw.trim();
+    const services = findServices(line);
+    const flags = readFlags(line, from);
+    const found = Object.keys(flags);
+    if (found.length) {
+      add(line, found, services, (topic) => flags[topic].value);
+      topics = found.filter((t) => isSetting(t) && flags[t].value !== 'no');
+      heading = services;
       continue;
     }
-    if (s.branch) target(c).branch = s.branch;
-    else if (targets.has(c.id))
-      warnings.push(`${s.name} is in this release but its branch is empty on the Confluence page.`);
-    else warnings.push(`${s.name} is listed on the Confluence page without a branch or a change. It was left out.`);
+    if (!topics?.length) continue;
+    const label = line.match(LABEL)?.[1];
+    const names = line.match(VARIABLE);
+    if (label && !findServices(label).length && !label.match(VARIABLE)) {
+      topics = null; // another question starts here
+      continue;
+    }
+    if (services.length) heading = services;
+    // "CIMS Service:" with names below it is only a heading.
+    if (!names && line.endsWith(':') && lines[i + 1]?.match(VARIABLE)) continue;
+    if (names || (services.length && (BULLET.test(raw) || label))) add(line, topics, heading, () => 'yes');
   }
+  return out;
+}
 
-  const rootPairs = [
-    ...Object.entries(root?.fields || {}),
+/server/runbook/draft.js
+// Proposes a release from what Jira and Confluence say. The release ticket (RFP) is the source of truth;
+// the Confluence page fills in what the ticket leaves open. A person confirms everything before it is saved.
+import { isoDate, issueText } from './analyse.js';
+import { readFromPage } from './from-page.js';
+import { readTicket } from './from-ticket.js';
+import { readRfp } from './rfp.js';
+
+// Words in a title that often mean a database script, even when nobody wrote "database".
+const DB_WORDS = /\b(columns?|tables?|inserts?|migrations?|stored proc\w*)\b/i;
+
+export function buildDraft({ jira, conf, catalog, settings }) {
+  const root = jira?.root;
+  const issues = jira?.issues || [];
+  const page = conf?.release;
+  const { parts, database, findings } = root
+    ? readTicket({ root, issues, page, catalog })
+    : readFromPage({ issues, page, catalog });
+  const rfp = readRfp(root?.description);
+  const rootText = root ? issueText(root) : '';
+
+  // ---- Facts such as dates and names: the ticket first, then the page.
+  const inTicket = [
     ...(root?.description || '')
       .split('\n')
       .map((l) => l.match(/^[-*\s]*([^:|]{2,60}?)\s*[:|]\s*(.+)$/)?.slice(1))
       .filter(Boolean),
+    ...Object.entries(root?.fields || {}),
   ];
-  const fact = (re) => rel?.facts.find((f) => re.test(f.name))?.value || rootPairs.find(([k]) => re.test(k))?.[1] || '';
+  const ticketFact = (re) => inTicket.find(([name]) => re.test(name))?.[1] || '';
+  const pageFact = (re) => page?.facts.find((f) => re.test(f.name))?.value || '';
+  const fact = (re) => ticketFact(re) || pageFact(re);
+  const date = (label, ...names) => {
+    const read = (from) => names.map((re) => isoDate(from(re))).find(Boolean) || '';
+    const [ticket, other] = [read(ticketFact), read(pageFact)];
+    if (ticket && other && ticket !== other)
+      parts.warn(`${root.key} says ${label} ${ticket}, the Confluence page says ${other}. The release ticket is used.`);
+    return ticket || other;
+  };
   const dates = {
-    dev: isoDate(fact(/dev release/i)),
-    prCall: isoDate(fact(/pr call/i)),
-    uat: isoDate(fact(/uat release( date)?$/i)),
-    prod: isoDate(fact(/prod(uction)? (release|deploy)/i) || fact(/^release date/i)),
+    dev: date('DEV release', /dev release/i),
+    prCall: date('PR call', /pr call/i),
+    uat: date('UAT release', /uat release( date)?$/i),
+    prod: date('PROD release', /prod(uction)?\b.*\b(release|deploy)/i, /^release date/i),
   };
   if (dates.prCall && dates.uat && dates.prCall > dates.uat)
-    warnings.push(
+    parts.warn(
       `The final release PR call (${dates.prCall}) is after the UAT release (${dates.uat}). A merge into main deploys UAT, so check these dates.`,
     );
   if (dates.uat && dates.prod && dates.uat > dates.prod)
-    warnings.push(`The UAT release (${dates.uat}) is after the PROD release (${dates.prod}).`);
-  const all = [rootText, rel?.title, ...(rel?.items || []).map((i) => `${i.feature} ${i.comments}`)].join('\n');
-  const chg = (fact(/change (number|ticket)|^chg/i) || rootText).match(/\bCHG\d{5,}\b/i)?.[0]?.toUpperCase() || '';
+    parts.warn(`The UAT release (${dates.uat}) is after the PROD release (${dates.prod}).`);
+  const changeNumber = [ticketFact(/change (number|ticket)|^chg/i), rootText, pageFact(/change (number|ticket)|^chg/i)]
+    .map((text) => text.match(/\bCHG\d{5,}\b/i)?.[0]?.toUpperCase())
+    .find(Boolean);
 
   if (rfp.branch) {
-    for (const t of targets.values()) t.branch ||= rfp.branch;
+    for (const t of parts.targets.values()) t.branch ||= rfp.branch;
     if (rfp.branch !== 'main')
-      warnings.push(
+      parts.warn(
         `The release branch is ${rfp.branch}, not main. Check that the pipeline builds from it, because your deployment steps say main.`,
       );
   }
-  if (dbWords.length && !releaseFlags.database)
-    warnings.push(
-      `${dbWords.join(', ')} ${dbWords.length > 1 ? 'talk' : 'talks'} about database columns or tables, and nothing says whether a database script is needed. Ask the developer, then tick Database below if so.`,
+  const dbWords = parts.items.filter((i) => DB_WORDS.test(i.feature)).map((i) => i.jira[0] || i.feature);
+  if (dbWords.length && !database.evidence.length)
+    parts.warn(
+      `${dbWords.join(', ')} ${dbWords.length > 1 ? 'talk' : 'talks'} about database columns or tables, and nothing says whether a database script is needed. Ask the developer, then answer Yes for the database if so.`,
     );
 
-  const list = [...targets.values()];
   const order = (t) => ((t.kind === 'rhdh') === (settings.deployOrder === 'services-first') ? 1 : 0);
-  list.sort(
-    (a, b) => order(a) - order(b) || catalog.findIndex((c) => c.id === a.id) - catalog.findIndex((c) => c.id === b.id),
-  );
+  const place = (t) => catalog.findIndex((c) => c.id === t.id);
+  const targets = [...parts.targets.values()].sort((a, b) => order(a) - order(b) || place(a) - place(b));
+  findings?.services.sort((a, b) => targets.findIndex((t) => t.id === a.id) - targets.findIndex((t) => t.id === b.id));
+  const all = [rootText, page?.title, ...parts.items.map((i) => `${i.feature} ${i.comments}`)].join('\n');
 
   return {
-    title: rel?.title || root?.summary || 'New release',
+    title: root?.summary || page?.title || 'New release',
     type: /\bhot ?fix|emergency/i.test(all)
       ? 'hotfix'
       : /vulnerab|remediation|package upgrade|maintenance/i.test(all)
         ? 'maintenance'
         : 'planned',
     jiraKey: root?.key || '',
-    changeNumber: chg,
+    changeNumber: changeNumber || '',
     dates,
     overview: rfp.overview,
     branch: rfp.branch,
@@ -7089,24 +7039,20 @@ export function buildDraft({ jira, conf, catalog, settings }) {
     processOwner: settings.processOwner,
     windowStart: '',
     windowEnd: '',
-    database: {
-      needed: !!releaseFlags.database && releaseFlags.database.value !== 'no',
-      notes: '',
-      rollback: '',
-      evidence: releaseFlags.database?.evidence || [],
-    },
-    targets: list,
-    items,
-    regression: rel?.facts.filter((f) => /regression/i.test(f.name)).flatMap((f) => f.jira) || [],
-    facts: rel?.facts || [],
+    database: { needed: database.needed, notes: '', rollback: '', evidence: database.evidence },
+    targets,
+    items: parts.items,
+    regression: page?.facts.filter((f) => /regression/i.test(f.name)).flatMap((f) => f.jira) || [],
+    facts: page?.facts || [],
     sources: {
-      jira: root ? { key: root.key, status: root.status, related: [...issues.keys()] } : null,
+      jira: root ? { key: root.key, status: root.status, related: issues.map((i) => i.key) } : null,
       confluence: conf?.section
         ? { pageId: conf.page.id, title: conf.page.title, version: conf.page.version, section: conf.section.title }
         : null,
       readAt: new Date().toISOString(),
     },
-    warnings,
+    findings,
+    warnings: parts.warnings,
   };
 }
 
@@ -7746,6 +7692,383 @@ export function undoFinish(rb, by) {
   if (rb.status === 'deploying') rb.status = last.status;
   rb.lastFinish = null;
   log(rb, by, 'Undid the last "mark all done"');
+}
+
+/server/runbook/from-page.js
+// Reads a release from the Confluence page alone. Only used when there is no release ticket (RFP).
+import { matchName, matchText } from '../catalog.js';
+import { issueText, prsIn, readStatements } from './analyse.js';
+import { Parts, unique } from './parts.js';
+
+export function readFromPage({ issues, page, catalog }) {
+  const parts = new Parts(catalog);
+  const byKey = new Map(issues.map((i) => [i.key, i]));
+  const database = [];
+  for (const item of page?.items || []) {
+    const its = item.jira.map((key) => byKey.get(key)).filter(Boolean);
+    const text = [item.feature, item.comments, item.dependency, ...its.map(issueText)].join('\n');
+    const prs = unique([...item.prs, ...prsIn(text)]);
+    const clear = unique(
+      [
+        ...[...item.services, ...its.flatMap((i) => i.components)].map((s) => matchName(catalog, s)),
+        ...prs.map((p) => parts.serviceOfPr(p)),
+      ].filter(Boolean),
+    );
+    const services = clear.length
+      ? clear
+      : matchText(catalog, [item.feature, item.comments, its[0]?.summary].join('\n'));
+    const feature = item.feature || its[0]?.summary || '';
+    parts.addItem({ ...item, feature, prs, status: its[0]?.status || '' }, services, text);
+    if (!services.length)
+      parts.warn(
+        `"${(feature || item.jira[0] || '').split('\n')[0]}" could not be matched to RHDH or a service. Choose it below.`,
+      );
+    const from = item.jira[0] || feature.split('\n')[0];
+    for (const s of readStatements(text, from, (line) => matchText(catalog, line))) {
+      if (s.topic === 'database') {
+        database.push(s);
+        continue;
+      }
+      const onLine = s.services.filter((x) => services.includes(x));
+      for (const service of onLine.length ? onLine : services) parts.addStatement(service, s);
+    }
+  }
+  for (const { name, branch } of page?.services || []) {
+    const service = matchName(catalog, name);
+    if (!service) parts.warn(`The service "${name}" on the Confluence page is not on your Services page.`);
+    else if (branch) parts.target(service).branch = branch;
+    else if (parts.targets.has(service.id))
+      parts.warn(`${name} is in this release but its branch is empty on the Confluence page.`);
+    else parts.warn(`${name} is listed on the Confluence page without a branch or a change. It was left out.`);
+  }
+  return {
+    parts,
+    database: {
+      needed: database.some((s) => s.value !== 'no'),
+      evidence: database.map(({ from, text }) => ({ from, text })),
+    },
+    findings: null,
+  };
+}
+
+/server/runbook/from-ticket.js
+// The release ticket (RFP) decides what is deployed and what changes. This file reads it the way a person does:
+//   1. the services that the ticket names,
+//   2. the Jira IDs in its description, each one opened to see which service it changes and what it needs,
+//   3. for each question (settings, secrets, database, restart): what the RFP says, then what its Jira IDs say,
+//   4. the Confluence page, which only adds details. It never adds a service or a change.
+import { matchName, servicesIn } from '../catalog.js';
+import { TOPICS, issueText, prsIn, readStatements } from './analyse.js';
+import { Parts, unique } from './parts.js';
+import { readRfp } from './rfp.js';
+
+const NAMES = {
+  config: 'configuration change',
+  secret: 'secret change',
+  database: 'database change',
+  restart: 'restart',
+};
+const namesOf = (services) => services.map((s) => s.name).join(', ');
+const isYes = (s) => s.value !== 'no';
+
+export function readTicket({ root, issues, page, catalog }) {
+  const parts = new Parts(catalog);
+  const rfp = readRfp(root.description);
+  const find = (text) => servicesIn(catalog, text);
+  const byKey = new Map(issues.map((i) => [i.key, i]));
+
+  // ---- 1. The services that the RFP names. When it names any, that list decides.
+  const lookUp = (name) => {
+    const exact = matchName(catalog, name);
+    return exact ? [exact] : find(name);
+  };
+  for (const name of rfp.services)
+    if (!lookUp(name).length)
+      parts.warn(`${root.key} deploys "${name}", but that name is not on your list of services. Choose it below.`);
+  const fromLine = unique(rfp.services.flatMap(lookUp));
+  const named = fromLine.length ? fromLine : unique(root.components.flatMap((c) => matchName(catalog, c) || []));
+  const why = new Map(named.map((s) => [s.id, `Named in ${root.key}`]));
+  for (const s of named) parts.target(s);
+
+  // ---- 2. The Jira IDs in the RFP, one by one.
+  const inList = rfp.tickets.filter((t) => t.key !== root.key);
+  const listed = inList.length
+    ? inList
+    : issues.filter((i) => !i.parent).map((i) => ({ key: i.key, title: i.summary, notes: [] }));
+  if (!listed.length)
+    parts.warn(`${root.key} names no Jira IDs, so the app could only read the release ticket itself.`);
+  const pageItems = new Map((page?.items || []).flatMap((item) => item.jira.map((key) => [key, item])));
+
+  const changes = listed.map(({ key, title, notes }) => {
+    const issue = byKey.get(key); // missing when that ticket could not be opened; its short text is still known
+    const own = [issue, ...issues.filter((i) => i.parent === key)].filter(Boolean);
+    const text = [title, ...notes, ...own.map(issueText)].join('\n');
+    const onPage = pageItems.get(key);
+    const prs = unique([
+      ...prsIn(text),
+      ...(onPage?.prs || []).filter((p) => parts.serviceOfPr(p) || named.length === 1),
+    ]);
+    // From the clearest sign to the weakest one.
+    const signs = [
+      [
+        ...own.flatMap((i) => [...readRfp(i.description).services, ...i.components]).flatMap(lookUp),
+        ...prsIn(text).flatMap((p) => parts.serviceOfPr(p) || []),
+      ],
+      find([title, issue?.summary, ...notes].join('\n')),
+      find(text),
+    ].map(unique);
+    const change = { key, title: title || issue?.summary || '', issue, text, prs, onPage };
+    if (!named.length) return { ...change, services: signs.find((s) => s.length) || [] };
+
+    // The RFP named the services. The ticket, and else the page, only tells which of them it is about.
+    const pageSign = [...(onPage?.services || []).flatMap(lookUp), ...prs.flatMap((p) => parts.serviceOfPr(p) || [])];
+    const inRelease = [...signs, pageSign].map((s) => named.filter((n) => s.includes(n))).find((s) => s.length) || [];
+    for (const s of unique([...signs[0], ...signs[1]]))
+      if (!named.includes(s))
+        parts.warn(
+          `${key} mentions ${s.name}, but the release ticket does not deploy it. Add it below if it is needed.`,
+        );
+    return { ...change, services: inRelease.length || named.length > 1 ? inRelease : named };
+  });
+
+  for (const c of changes) {
+    const { issue, onPage } = c;
+    parts.addItem(
+      {
+        feature: c.title,
+        jira: [c.key],
+        assignee: issue?.assignee || onPage?.assignee || '',
+        status: issue?.status || '',
+        prs: c.prs,
+        comments: onPage?.comments || '',
+        dependency: onPage?.dependency || '',
+        devQa: onPage?.devQa || '',
+        uatQa: onPage?.uatQa || '',
+        signoff: onPage?.signoff || '',
+        benefits: onPage?.benefits || '',
+      },
+      c.services,
+      c.text,
+    );
+    for (const s of c.services) if (!why.has(s.id)) why.set(s.id, `${c.key}: ${c.title}`);
+    if (!c.services.length)
+      parts.warn(
+        `${c.key} (${c.title}) does not say which service it changes. Check that its service is listed below.`,
+      );
+  }
+  const known = new Set(listed.map((t) => t.key));
+  const extra = issues.filter((i) => !i.parent && !known.has(i.key));
+  if (extra.length)
+    parts.warn(
+      `${root.key} is also linked to ${extra.map((i) => `${i.key} (${i.summary})`).join(', ')}. ${extra.length > 1 ? 'They are' : 'It is'} not in its Jira list, so not in the runbook.`,
+    );
+
+  // ---- 3. Settings, secrets, database and restart.
+  const { comments, ...withoutComments } = root;
+  // A line about a listed ticket belongs to that ticket and was read above.
+  const rootText = issueText(withoutComments)
+    .split('\n')
+    .filter((line) => ![...known].some((key) => line.includes(key)))
+    .join('\n');
+  const said = readStatements(rootText, root.key, find);
+  if (!named.length)
+    for (const s of said.filter(isYes).flatMap((x) => x.services)) {
+      if (!why.has(s.id)) why.set(s.id, `Named in ${root.key}`);
+      parts.target(s);
+    }
+  if (!parts.targets.size)
+    for (const s of find(`${root.summary}\n${root.description}`)) {
+      why.set(s.id, `Mentioned in ${root.key}`);
+      parts.target(s).jiras.push(root.key);
+    }
+  const portal = catalog.find((c) => c.kind === 'rhdh');
+  if (portal && (!named.length || named.includes(portal))) {
+    const before = parts.targets.has(portal.id);
+    const probe = { plugins: [] };
+    parts.addPlugins(probe, rootText);
+    if (probe.plugins.length) {
+      parts.addPlugins(parts.target(portal), rootText);
+      if (!before) why.set(portal.id, `A plugin version in ${root.key}`);
+    }
+  }
+  for (const t of parts.targets.values()) if (!t.jiras.length) t.jiras.push(root.key);
+
+  const deployed = catalog.filter((c) => parts.targets.has(c.id));
+  const commentText = (comments || []).map((c) => c.text).join('\n');
+  const inTickets = [
+    ...changes.flatMap((c) =>
+      readStatements(c.text, c.key, find).map((s) => {
+        const onLine = s.services.filter((x) => c.services.includes(x));
+        return {
+          ...s,
+          services: onLine.length ? onLine : c.services,
+          isGuess: !onLine.length && c.services.length > 1,
+        };
+      }),
+    ),
+    ...readStatements(commentText, `${root.key}, comment`, find).map((s) => ({
+      ...s,
+      services: s.services.filter((x) => deployed.includes(x)),
+    })),
+  ];
+  const answers = Object.fromEntries(
+    TOPICS.map((topic) => [topic, decide({ topic, root, said, inTickets, deployed, parts })]),
+  );
+  // "Secret/Config Update: Yes" is answered when one of the two was found.
+  for (const [a, b] of [
+    ['config', 'secret'],
+    ['secret', 'config'],
+  ])
+    if (answers[a].isOpen && answers[a].shared && answers[b].services.length)
+      answers[a] = { value: 'no', services: [], evidence: [] };
+  // With both still open and one service, both are ticked, so that nobody forgets one.
+  for (const [topic, a] of Object.entries(answers)) {
+    if (!a.isOpen) continue;
+    if (deployed.length === 1) {
+      for (const s of a.evidence) parts.addStatement(deployed[0], s);
+      a.services = deployed;
+    } else
+      parts.warn(
+        `${root.key} says a ${NAMES[topic]} is needed but not for which service: "${a.evidence[0].text}". Answer it in the next question.`,
+      );
+  }
+
+  // ---- 4. The Confluence page only adds.
+  const suggestions = page ? readPageExtras({ page, known, deployed, rfp, root, parts, find, lookUp }) : [];
+
+  const plain = (e) => ({ from: e.from, text: e.text });
+  return {
+    parts,
+    rfp,
+    database: { needed: answers.database.value === 'yes', evidence: answers.database.evidence.map(plain) },
+    findings: {
+      key: root.key,
+      title: root.summary,
+      services: deployed.map((s) => ({ id: s.id, name: s.name, why: why.get(s.id) || '' })),
+      answers: Object.fromEntries(
+        Object.entries(answers).map(([topic, a]) => [
+          topic,
+          { value: a.value, services: a.services.map((s) => s.name), evidence: a.evidence.map(plain).slice(0, 12) },
+        ]),
+      ),
+      downtime: rfp.downtime,
+      tickets: changes.map((c) => ({
+        key: c.key,
+        title: c.title,
+        isRead: !!c.issue,
+        services: c.services.map((s) => s.name),
+        needs: unique(inTickets.filter((s) => s.from === c.key && isYes(s)).map((s) => s.topic)),
+      })),
+      suggestions,
+    },
+  };
+}
+
+/** Answers one question. A "No" in the RFP is final, but a Jira ID that says otherwise is reported. */
+function decide({ topic, root, said, inTickets, deployed, parts }) {
+  const inRfp = said.filter((s) => s.topic === topic);
+  const forAll = inRfp.filter((s) => !s.services.length);
+  const forSome = inRfp.filter((s) => s.services.length);
+  const tickets = inTickets.filter((s) => s.topic === topic);
+  const isNo = forAll.length > 0 && !forAll.some(isYes);
+  const evidence = [...inRfp, ...(isNo ? [] : tickets)];
+  const found = new Set();
+
+  for (const s of forSome)
+    for (const service of s.services) {
+      if (!deployed.includes(service)) {
+        if (isYes(s))
+          parts.warn(
+            `${root.key} says "${s.text}", but does not deploy ${service.name}. Add it below if it is needed.`,
+          );
+        continue;
+      }
+      if (topic !== 'database') parts.addStatement(service, s);
+      if (isYes(s)) found.add(service);
+    }
+  const refused = new Set(forSome.filter((s) => !isYes(s)).flatMap((s) => s.services));
+  for (const s of tickets) {
+    if (isNo && isYes(s)) {
+      parts.warn(
+        `${root.key} says no ${NAMES[topic]}, but ${s.from} says: "${s.text}". The release ticket is followed. Ask the developer, and answer Yes in the next question if it is needed.`,
+      );
+      continue;
+    }
+    for (const service of s.services) {
+      if (topic !== 'database' && !(isYes(s) && refused.has(service))) parts.addStatement(service, s);
+      if (isYes(s) && !refused.has(service)) found.add(service);
+    }
+    if (isYes(s) && s.isGuess && topic !== 'database' && topic !== 'restart')
+      parts.warn(
+        `${s.from} needs a ${NAMES[topic]} and changes ${namesOf(s.services)}. It does not say for which one, so all are ticked. Check this in the next question.`,
+      );
+  }
+
+  const yes = [...forAll, ...forSome, ...(isNo ? [] : tickets)].filter(isYes);
+  const value = !yes.length
+    ? evidence.length
+      ? 'no'
+      : 'unknown'
+    : yes.some((s) => s.value === 'yes')
+      ? 'yes'
+      : 'check';
+  const general = forAll.filter(isYes);
+  // A restart, or a change of the database, is for the whole release.
+  if (topic === 'restart' && general.length) {
+    for (const service of deployed) {
+      for (const s of general) parts.addStatement(service, s);
+      found.add(service);
+    }
+  }
+  if (topic === 'database') return { value: value === 'check' ? 'yes' : value, services: [...found], evidence };
+  const isOpen = !found.size && yes.length > 0;
+  return {
+    value,
+    services: deployed.filter((s) => found.has(s)),
+    evidence: isOpen ? yes : evidence,
+    isOpen,
+    shared: isOpen && yes.every((s) => s.shared),
+  };
+}
+
+/** Branches, and a list of what the page has and the RFP does not. A person decides about those. */
+function readPageExtras({ page, known, deployed, rfp, root, parts, find, lookUp }) {
+  const suggestions = new Map();
+  const suggest = (service, why) => {
+    if (!deployed.includes(service) && !suggestions.has(service.id))
+      suggestions.set(service.id, { id: service.id, name: service.name, why });
+  };
+  for (const { name, branch } of page.services) {
+    const service = matchName(parts.catalog, name);
+    if (!service) continue;
+    if (!deployed.includes(service)) {
+      if (branch) suggest(service, `Listed with the branch ${branch}`);
+    } else if (branch) parts.target(service).branch ||= rfp.branch || branch;
+    else if (!rfp.branch) parts.warn(`${name} is in this release but its branch is empty on the Confluence page.`);
+  }
+  const others = page.items.filter((item) => !item.jira.some((key) => known.has(key)));
+  for (const item of page.items) {
+    const title = item.feature.split('\n')[0];
+    const label = item.jira[0] ? `${item.jira[0]}: ${title}` : title;
+    for (const service of item.services.flatMap(lookUp)) suggest(service, label);
+    if (others.includes(item)) continue;
+    // The page may know of a change that no ticket mentions.
+    for (const s of readStatements([item.feature, item.comments, item.dependency].join('\n'), 'Confluence', find)) {
+      const targets = deployed.filter((d) =>
+        parts.items.find((i) => i.jira[0] === item.jira[0])?.targets.includes(d.id),
+      );
+      const isKnown = targets.some((d) => parts.target(d).flags[s.topic]);
+      if (isYes(s) && !isKnown)
+        parts.warn(
+          `The Confluence page says "${s.text}" for ${item.jira[0]}. ${root.key} does not say this. Check it.`,
+        );
+    }
+  }
+  if (others.length)
+    parts.warn(
+      `The Confluence page also lists ${others.map((i) => i.jira.join(', ') || i.feature.split('\n')[0]).join(', ')}. ${root.key} does not, so ${others.length > 1 ? 'they are' : 'it is'} not in the runbook.`,
+    );
+  return [...suggestions.values()];
 }
 
 /server/runbook/gaps.js
@@ -8763,6 +9086,61 @@ function linkSteps(groups) {
   }
 }
 
+/server/runbook/parts.js
+// Collects what a release contains while the sources are read: the services with their changes, and the warnings.
+import { matchName } from '../catalog.js';
+import { extractPlugins, newTarget, repoOf } from './analyse.js';
+
+export const unique = (list) => [...new Set(list)];
+
+export class Parts {
+  constructor(catalog) {
+    this.catalog = catalog;
+    this.targets = new Map();
+    this.items = [];
+    this.warnings = [];
+  }
+
+  target(service) {
+    if (!this.targets.has(service.id)) this.targets.set(service.id, newTarget(service));
+    return this.targets.get(service.id);
+  }
+
+  warn(text) {
+    if (!this.warnings.includes(text)) this.warnings.push(text);
+  }
+
+  /** The service whose repository a pull request belongs to. */
+  serviceOfPr(url) {
+    return matchName(this.catalog, repoOf(url));
+  }
+
+  /** One change of the release, and the services it is in. */
+  addItem(item, services, text) {
+    this.items.push({ ...item, targets: services.map((s) => s.id) });
+    for (const service of services) {
+      const t = this.target(service);
+      t.jiras = unique([...t.jiras, ...item.jira]);
+      const own = item.prs.filter((p) => this.serviceOfPr(p)?.id === service.id);
+      t.prs = unique([...t.prs, ...(own.length || services.length > 1 ? own : item.prs)]);
+      if (service.kind === 'rhdh') this.addPlugins(t, text);
+    }
+  }
+
+  addPlugins(target, text) {
+    for (const p of extractPlugins(text))
+      if (!target.plugins.some((q) => q.package === p.package)) target.plugins.push(p);
+  }
+
+  /** Something that a ticket or the page says about one service. */
+  addStatement(service, { topic, value, from, text, variables }) {
+    const t = this.target(service);
+    if (value !== 'no') t.flags[topic] = true;
+    t.evidence.push({ from, text, topic, value });
+    for (const v of variables) if (!t.variables.some((x) => x.name === v.name)) t.variables.push(v);
+  }
+}
+
 /server/runbook/placeholders.js
 // Replaces <NAMES> in the steps with the values of this release.
 import { esc } from '../html.js';
@@ -8972,11 +9350,13 @@ export function cleanRelease(sent, catalog, oldRelease = {}) {
 //   UAT Release Date : 25 Nov 2026                  Down time Required : Yes
 //   Jira(PR) List :                                 (then one "KEY : title" on each line)
 //   Validation after successful deployment :        (then a list)
-import { KEY } from '../sources/jira.js';
+import { KEY, findKeys } from '../sources/jira.js';
 
 const LABEL_LINE = /^[-*\s]*([^:|]{2,80}?)\s*[:|]\s*(.*)$/;
 const TICKET_LINE = new RegExp(`^[-*\\s]*(${KEY.source})\\s*[:–-]?\\s*(.*)$`);
 const LIST_ITEM = /^\s*(?:\d+[.)]|[-*•])\s+/;
+const LIST_NAME = /^jira.*(list|ids?|tickets?)|^pr list|^(features?|changes|stories)( list)?$/i;
+const SERVICES = /^(deployable |impacted |affected )?(services?|applications?)( (name|to be deployed|to deploy)s?)?$/i;
 const IS_YES = /^(yes|y|true|required|needed)\b/i;
 
 /** Splits the description into [{ label, value, lines }]. "lines" are the lines below the label, up to the next label. */
@@ -8994,16 +9374,48 @@ export function readBlocks(description) {
   return blocks;
 }
 
-export function readRfp(description) {
+/** A link to a ticket becomes its ID: "C-501 (https://.../browse/C-501) : title" -> "C-501 : title" */
+const withoutLinks = (text) =>
+  String(text || '')
+    .replace(/\(https?:\/\/\S+?\/browse\/[A-Z][A-Z0-9_]+-\d+\S*?\)/g, '')
+    .replace(/https?:\/\/\S+?\/browse\/([A-Z][A-Z0-9_]+-\d+)[^\s|)]*/g, '$1');
+
+/** The tickets named in some lines, each with its short text: "C-501 : title", "1. C-501 title" or "title (C-501)". */
+function ticketsIn(lines) {
+  const tickets = [];
+  for (const line of lines) {
+    const keys = findKeys(line);
+    const start = line.replace(LIST_ITEM, '').match(TICKET_LINE);
+    const rest = keys.reduce((text, key) => text.replaceAll(key, ' '), line.replace(LIST_ITEM, ''));
+    const title = (keys.length === 1 && start ? start[2] : rest)
+      .replace(/\(\s*\)|\[\s*\]/g, ' ')
+      .replace(/^[\s:|,–-]+|[\s:|,–-]+$/g, '')
+      .replace(/\s+/g, ' ');
+    // A line without a ticket explains the ticket above it.
+    if (!keys.length && tickets.length) tickets.at(-1).notes.push(line);
+    for (const key of keys)
+      if (!tickets.some((t) => t.key === key))
+        tickets.push({ key, title: /[a-z]/i.test(title) ? title : '', notes: [] });
+  }
+  return tickets;
+}
+
+export function readRfp(text) {
+  const description = withoutLinks(text);
   const blocks = readBlocks(description);
   const block = (name) => blocks.find((b) => name.test(b.label));
   const value = (name) => block(name)?.value || '';
 
-  const tickets = [];
-  for (const line of block(/^jira.*list|^pr list/i)?.lines || []) {
-    const m = line.match(TICKET_LINE);
-    if (m && !tickets.some((t) => t.key === m[1])) tickets.push({ key: m[1], title: m[2].trim() });
-  }
+  // The list of changes. Without a list, every line that starts with a ticket is a change.
+  const keysOf = (b) => findKeys([b.value, ...b.lines].join(' ')).length;
+  const list = blocks.filter((b) => LIST_NAME.test(b.label) && keysOf(b)).sort((a, b) => keysOf(b) - keysOf(a))[0];
+  const lines = description.split('\n').map((l) => l.trim());
+  const tickets = ticketsIn(
+    list
+      ? [list.value, ...list.lines].filter(Boolean)
+      : lines.filter((l) => TICKET_LINE.test(l.replace(LIST_ITEM, ''))),
+  );
+  const services = blocks.find((b) => SERVICES.test(b.label));
 
   const checks = block(/^validation/i);
   const checkLines = [checks?.value, ...(checks?.lines || [])].filter(Boolean);
@@ -9011,10 +9423,10 @@ export function readRfp(description) {
 
   return {
     // The words of the ticket, for example ["Self Service Plugin"].
-    services: value(/^deployable services?$/i)
-      .split(/[,;]/)
+    services: (services?.value ? [services.value] : services?.lines || [])
+      .flatMap((l) => l.replace(LIST_ITEM, '').split(/[,;&]|\band\b/))
       .map((s) => s.trim())
-      .filter(Boolean),
+      .filter((s) => s && !/^(tbd|n\/?a|none|no)$/i.test(s)),
     branch: value(/^release branch$/i),
     downtime: IS_YES.test(value(/^down ?time/i)),
     overview: value(/^overview$/i),
@@ -9841,19 +10253,25 @@ async function fetchRoot(conf, key) {
   }
 }
 
-/** The release ticket and every ticket it links to or mentions. */
-export async function fetchRelease(conf, key, extraKeys = []) {
+/** The release ticket, every ticket it names or links to, and the subtasks of those tickets. */
+export async function fetchRelease(conf, key) {
   const root = await fetchRoot(conf, key);
   const wanted = [
     ...new Set([
-      ...root.links.map((l) => l.key),
       ...findKeys(root.description),
+      ...root.links.map((l) => l.key),
       ...Object.values(root.fields).flatMap(findKeys),
-      ...extraKeys,
     ]),
   ].filter((k) => k !== root.key);
-  const { issues, warnings } = await fetchMany(conf, wanted);
-  return { root, issues, warnings };
+  const first = await fetchMany(conf, wanted);
+  // A developer often writes the secret or the setting in a subtask.
+  const parents = new Map();
+  for (const issue of first.issues)
+    for (const { key: sub, rel } of issue.links)
+      if (rel === 'subtask' && sub !== root.key && !wanted.includes(sub)) parents.set(sub, issue.key);
+  const second = await fetchMany(conf, [...parents.keys()]);
+  const subtasks = second.issues.map((i) => ({ ...i, parent: parents.get(i.key) }));
+  return { root, issues: [...first.issues, ...subtasks], warnings: [...first.warnings, ...second.warnings] };
 }
 
 export async function fetchMany(conf, keys, limit = 60) {
@@ -10296,12 +10714,14 @@ To move runbooks and uploaded documents too, stop the app and copy the folder `d
 /skills/read-a-new-field.md
 # Read a new field from Jira or Confluence
 
+The release ticket (RFP) is the source of truth. `server/runbook/from-ticket.js` reads it and its Jira IDs, and decides which services are deployed and what changes. The Confluence page only adds details there. `from-page.js` is used only when there is no release ticket.
+
 Example: the release ticket gets a new line, `Rollback Plan : text`.
 
 1. **Read it.** `server/runbook/rfp.js`, `readRfp`: add `rollbackPlan: value(/^rollback plan$/i)`. The label is what stands before the colon.
    - A separate Jira field, not a line in the description: see `server/sources/jira.js`.
    - A row or column in the Confluence table: see `server/sources/confluence.js`.
-2. **Put it in the draft.** `server/runbook/analyse.js`: copy the value to the draft release.
+2. **Put it in the draft.** `server/runbook/draft.js`: copy the value to the draft release.
 3. **Allow it to be saved.** `server/runbook/release.js`, `cleanRelease`: add the field. A field that is not listed there is dropped.
 4. **Show it.** `web/src/release-form.jsx` to edit it (also add it to `EMPTY_RELEASE`), and `web/src/runbook-overview.jsx` to show it. For the Word, PDF and HTML files: `factsOf` in `server/runbook/outline.js`.
 5. **Use it in steps** (optional). `server/runbook/placeholders.js`, `valuesFor`: add `ROLLBACK_PLAN: r.rollbackPlan`. `<ROLLBACK_PLAN>` in a Word document is then filled in.
@@ -11620,10 +12040,14 @@ export const issues = {
     'DEMO-500',
     'RFP: Orion release 12/29',
     [
+      'Deployable Service: OneApproval Service, CIMS Service, Orion Services, Workspace Manager and RHDH',
       'Deploy Owner: Pat',
       'Database update: No',
       'Workspace Manager: vault update is required for WS_MANAGER_TOKEN',
-      'See DEMO-600',
+      'Jira(PR) List :',
+      'DEMO-759 : Java updates',
+      'DEMO-191 : Container image remediation',
+      'DEMO-600 : New devspaces plugin',
     ],
     {
       customfield_1: { value: 'Yes' },
@@ -11975,7 +12399,8 @@ import { neededProcedures } from '../server/runbook/needs.js';
 import { outlineOf } from '../server/runbook/outline.js';
 import { linker } from '../server/runbook/links.js';
 import { dateText, dayIn, momentText, timeZoneOrEmpty, windowText } from '../server/time.js';
-import { buildDraft, extractPlugins, readFlags } from '../server/runbook/analyse.js';
+import { buildDraft } from '../server/runbook/draft.js';
+import { extractPlugins, readFlags } from '../server/runbook/analyse.js';
 import { DEFAULT_CATALOG as catalog, DEFAULT_SETTINGS as settings, matchName } from '../server/catalog.js';
 import { stepDoc, numberedDoc, pageStorage, issues, rfp, SHA } from './fixtures.js';
 
@@ -12304,6 +12729,7 @@ test('change flags: yes, no and unclear', () => {
   const v = (t) => Object.fromEntries(Object.entries(readFlags(t, 'x')).map(([k, f]) => [k, f.value]));
   assert.deepEqual(v('Secret/Config Update: Yes'), { config: 'yes', secret: 'yes' });
   assert.deepEqual(v('Database update: N/A'), { database: 'no' });
+  assert.deepEqual(v('api_token: [REMOVED: secret]'), {}, 'a removed token is not a change');
   assert.deepEqual(v('vault update is required'), { secret: 'yes' });
   assert.deepEqual(v('No config change.'), { config: 'no' });
   assert.deepEqual(v('Tops DB Service\nhttps://x.example/config/new-url'), {});
@@ -12527,6 +12953,136 @@ test('the table of file names in the guide is true', async () => {
     const all = role.startsWith('rhdh-') ? 'RHDH' : 'All services';
     assert.deepEqual([ROLES[role], names || all], [usedFor, who], name);
   }
+});
+
+// ---- The release ticket (RFP) is the source of truth
+const ticket = (key, summary, lines = [], extra = {}) => ({
+  ...normaliseIssue({ key, fields: { summary, components: [], comment: { comments: [] }, ...extra } }),
+  description: lines.join('\n'),
+});
+const read = (lines, issues = [], conf = null) =>
+  buildDraft({ jira: { root: ticket('REL-1', 'Release', lines), issues }, conf, catalog, settings });
+const idsOf = (d) => d.targets.map((t) => t.id);
+const answersOf = (d) =>
+  Object.fromEntries(
+    Object.entries(d.findings.answers).map(([k, a]) => [k, [a.value, a.services.join()].join(' ').trim()]),
+  );
+
+test('the RFP names no service: its Jira IDs are opened to find them', () => {
+  const d = read(
+    [
+      'Release Branch : main',
+      'Jira(PR) List :',
+      '1. APP-1 - Faster approval list',
+      'APP-2 (https://jira.example.com/browse/APP-2) : Sync of devices',
+      'https://jira.example.com/browse/APP-3 : New page',
+      'Secret/Config Update : Yes',
+      'Restart Required : Yes',
+    ],
+    [
+      ticket('APP-1', 'Faster list', ['PR https://git.example.com/org/000001.orion.oneapproval/pull/7']),
+      ticket('APP-2', 'Sync of devices', ['The CIMS sync is slow.', 'Rotate the vault secret CIMS_API_TOKEN']),
+      ticket('APP-3', 'New page', ['Uses @orion/plugin-pages@2.0.0']),
+      { ...ticket('APP-9', 'Prepare settings', ['Add the config variable PAGE_LIMIT']), parent: 'APP-1' },
+    ],
+  );
+  assert.deepEqual(idsOf(d), ['oneapproval', 'cims-services', 'rhdh']);
+  assert.deepEqual(
+    d.items.map((i) => [i.jira[0], i.feature, i.targets.join()]),
+    [
+      ['APP-1', 'Faster approval list', 'oneapproval'],
+      ['APP-2', 'Sync of devices', 'cims-services'],
+      ['APP-3', 'New page', 'rhdh'],
+    ],
+  );
+  assert.deepEqual(answersOf(d), {
+    config: 'yes OneApproval Service', // from the subtask
+    secret: 'yes CIMS Service',
+    database: 'unknown',
+    restart: 'yes RHDH (Orion portal),OneApproval Service,CIMS Service',
+  });
+  const variables = Object.fromEntries(
+    d.targets.map((t) => [t.id, t.variables.map((v) => [v.name, v.type, v.sensitive])]),
+  );
+  assert.deepEqual(variables, {
+    oneapproval: [['PAGE_LIMIT', 'A', false]],
+    'cims-services': [['CIMS_API_TOKEN', 'C', true]],
+    rhdh: [],
+  });
+  assert.match(d.findings.services[0].why + d.findings.services[1].why, /APP-/);
+});
+
+test('details below "Secret/Config Update" go to the right service, up to the next label', () => {
+  const d = read([
+    'Deployable Service : OneApproval, CIMS and Workspace Manager',
+    'Secret/Config Update : Yes, details below',
+    '- CIMS Service: CIMS_URL and CIMS_PASSWORD',
+    'Workspace Manager:',
+    '- WS_TIMEOUT',
+    'Validation after successful deployment :',
+    '1. Check OneApproval with TEST_USER',
+  ]);
+  assert.deepEqual(idsOf(d), ['workspace-manager', 'oneapproval', 'cims-services']);
+  assert.deepEqual(answersOf(d).config, 'yes Workspace Manager,CIMS Service');
+  assert.deepEqual(answersOf(d).secret, 'yes CIMS Service');
+  assert.deepEqual(
+    d.targets.map((t) => t.variables.map((v) => v.name)),
+    [['WS_TIMEOUT'], [], ['CIMS_URL', 'CIMS_PASSWORD']],
+  );
+});
+
+test('a No in the RFP is followed, and a Jira ID that says otherwise is reported', () => {
+  const lines = ['Deployable Service : CIMS Service', 'Jira(PR) List : APP-1', 'Database update : No'];
+  const issues = [ticket('APP-1', 'New report', ['Create a new vault secret', 'Run the SQL script to add a table'])];
+  let d = read([...lines, 'Secret/Config Update : No'], issues);
+  assert.deepEqual(d.targets[0].flags, { config: false, secret: false, restart: false });
+  assert.equal(d.database.needed, false);
+  assert.match(d.warnings.join('\n'), /REL-1 says no secret change, but APP-1 says: "Create a new vault secret"/);
+  assert.match(d.warnings.join('\n'), /REL-1 says no database change, but APP-1/);
+  d = read(lines, issues);
+  assert.equal(d.targets[0].flags.secret, true, 'when the RFP says nothing, the Jira ID decides');
+});
+
+test('what stays open is asked, never guessed', () => {
+  const lines = ['Deployable Service : CIMS and OneApproval', 'Secret/Config Update : Yes'];
+  let d = read([...lines, 'Jira list :', 'APP-1 : Small fixes'], [ticket('APP-1', 'Small fixes')]);
+  assert.deepEqual([answersOf(d).config, answersOf(d).secret], ['yes', 'yes']);
+  assert.ok(d.targets.every((t) => !t.flags.config && !t.flags.secret));
+  assert.match(d.warnings.join('\n'), /not for which service/);
+  assert.match(d.warnings.join('\n'), /APP-1 \(Small fixes\) does not say which service/);
+  d = read(['Deployable Service : CIMS', 'Secret/Config Update : Yes']);
+  assert.deepEqual(
+    [d.targets[0].flags.config, d.targets[0].flags.secret],
+    [true, true],
+    'one service: both are ticked',
+  );
+});
+
+test('the Confluence page adds details, and never a service or a change', () => {
+  const page = readPage(pageFromText(pageStorage), { query: '12/29' });
+  const conf = { page: {}, ...page };
+  const lines = [
+    'Deployable Service : CIMS Service',
+    'PROD Release Date : 30 Dec 2026',
+    'Jira(PR) List :',
+    'DEMO-759 : Java updates',
+  ];
+  const d = read(lines, [ticket('DEMO-759', 'Java updates')], conf);
+  assert.deepEqual(idsOf(d), ['cims-services']);
+  assert.deepEqual(
+    d.items.map((i) => i.jira[0]),
+    ['DEMO-759'],
+  );
+  assert.deepEqual([d.items[0].assignee, d.targets[0].branch, d.targets[0].prs.length], ['Alex', 'main', 1]);
+  assert.deepEqual([d.dates.prod, d.dates.uat], ['2026-12-30', '2026-12-22']);
+  assert.deepEqual(
+    d.findings.suggestions.map((s) => s.id).sort(),
+    ['oneapproval', 'orion-services'],
+    'offered, not added',
+  );
+  const warnings = d.warnings.join('\n');
+  assert.match(warnings, /PROD release 2026-12-30, the Confluence page says 2026-12-29/);
+  assert.match(warnings, /also lists DEMO-191/);
 });
 
 /test/store.test.js
@@ -13458,6 +14014,125 @@ export function DocumentPage({ id }) {
         </Page>
       )}
     </Loaded>
+  );
+}
+
+/web/src/findings.jsx
+// What the app understood from the release ticket (RFP) and the Jira IDs in it. A person can check it at a glance.
+import { Plus } from 'lucide-react';
+import { Ticket, Section, State, Table } from './lib.jsx';
+
+const QUESTIONS = [
+  ['config', 'Configuration change'],
+  ['secret', 'Secret change'],
+  ['database', 'Database change'],
+  ['restart', 'Restart'],
+];
+const NEEDS = { config: 'Configuration', secret: 'Secret', database: 'Database', restart: 'Restart' };
+
+function Answer({ answer: a, isWholeRelease, count }) {
+  if (a.value === 'unknown') return <State kind="none">Not mentioned</State>;
+  if (a.value === 'no') return <State kind="good">No</State>;
+  const isAll = count > 1 && a.services.length === count;
+  const where = isAll ? 'all of them' : a.services.join(', ');
+  if (where) return <State kind="warn">{`${a.value === 'check' ? 'Please check' : 'Yes'}: ${where}`}</State>;
+  return <State kind="warn">{isWholeRelease ? 'Yes' : 'Yes, but it does not say for which service'}</State>;
+}
+
+/** The lines that led to an answer. */
+const Because = ({ list }) =>
+  list.length > 0 && (
+    <details>
+      <summary className="small">Why</summary>
+      <ul className="small">
+        {list.map((e, i) => (
+          <li key={i}>
+            <b>{e.from}</b>: {e.text}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+
+export function Findings({ findings: f, chosen, onAdd }) {
+  const read = f.tickets.filter((t) => t.isRead).length;
+  const offered = f.suggestions.filter((s) => !chosen.includes(s.id));
+  return (
+    <Section
+      title="What the release ticket says"
+      about={
+        <>
+          <Ticket id={f.key} />: {f.title}. The app opened {read} of the {f.tickets.length} Jira IDs in it.
+        </>
+      }
+    >
+      <dl className="says">
+        <div>
+          <dt>Deployed</dt>
+          <dd>
+            {f.services.length ? (
+              <ul>
+                {f.services.map((s) => (
+                  <li key={s.id}>
+                    <b>{s.name}</b> <span className="small muted">{s.why}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <State kind="bad">No service was found. Choose it below.</State>
+            )}
+          </dd>
+        </div>
+        {QUESTIONS.map(([topic, label]) => (
+          <div key={topic}>
+            <dt>{label}</dt>
+            <dd>
+              <Answer answer={f.answers[topic]} count={f.services.length} isWholeRelease={topic === 'database'} />
+              <Because list={f.answers[topic].evidence} />
+            </dd>
+          </div>
+        ))}
+        <div>
+          <dt>Downtime</dt>
+          <dd>
+            <State kind={f.downtime ? 'warn' : 'good'}>{f.downtime ? 'Yes' : 'No'}</State>
+          </dd>
+        </div>
+      </dl>
+      {f.tickets.length > 0 && (
+        <details>
+          <summary>The Jira IDs, one by one</summary>
+          <Table columns={['Jira ID', 'What it is', 'Service', 'Needs']}>
+            {f.tickets.map((t) => (
+              <tr key={t.key}>
+                <td className="nowrap">
+                  <Ticket id={t.key} />
+                </td>
+                <td>
+                  {t.title} {!t.isRead && <State kind="warn">Could not be opened</State>}
+                </td>
+                <td>{t.services.join(', ') || <State kind="warn">Not clear</State>}</td>
+                <td>{t.needs.map((n) => NEEDS[n]).join(', ') || <span className="muted">Nothing extra</span>}</td>
+              </tr>
+            ))}
+          </Table>
+        </details>
+      )}
+      {offered.length > 0 && (
+        <div className="offered">
+          <p>
+            <b>Only on the Confluence page.</b> The release ticket does not name these, so they were not added.
+          </p>
+          <div className="row">
+            {offered.map((s) => (
+              <button key={s.id} type="button" className="chip" title={s.why} onClick={() => onAdd(s.id)}>
+                <Plus size={14} aria-hidden="true" /> {s.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </Section>
   );
 }
 
@@ -15327,8 +16002,9 @@ export function NewRelease() {
       setRelease(answer.draft);
       if (answer.jiraEmail) setSource((now) => ({ ...now, jiraEmail: answer.jiraEmail }));
       recent.reload();
-      // Straight to the first question when everything could be read.
-      if (answer.draft && !answer.errors.length) setStep('what');
+      // Straight to the first question when the release ticket could be read. The page only adds details.
+      const isRead = answer.draft?.findings || (answer.draft && !answer.errors.length);
+      if (isRead && !sectionId) setStep('what');
     }
   };
   const startAgain = () => {
@@ -15359,6 +16035,20 @@ export function NewRelease() {
         <Note>Your access level is Reader. Making a runbook needs the level Editor.</Note>
       </Page>
     );
+  const errors = found?.errors.map((e) => (
+    <Note key={e.source + e.message} kind="bad" title={e.source} role="alert">
+      {e.message}
+    </Note>
+  ));
+  const warnings = found?.warnings.length > 0 && (
+    <Note kind="warn" title="Please check">
+      <ul>
+        {found.warnings.map((w) => (
+          <li key={w}>{w}</li>
+        ))}
+      </ul>
+    </Note>
+  );
   const mustPaste = !status.jira || !status.confluence || source.jiraText || source.confluenceText;
   return (
     <Page
@@ -15367,7 +16057,21 @@ export function NewRelease() {
       about="Answer a few questions. The app then puts the whole runbook together."
       actions={(found || release) && <button onClick={startAgain}>Start again</button>}
     >
-      <Wizard first="find" release={release} setRelease={setRelease} step={step} setStep={setStep} onSave={create}>
+      <Wizard
+        first="find"
+        release={release}
+        setRelease={setRelease}
+        findings={found?.draft?.findings}
+        notes={
+          <>
+            {errors}
+            {warnings}
+          </>
+        }
+        step={step}
+        setStep={setStep}
+        onSave={create}
+      >
         <Section title="Which release is it?" about="What you enter is remembered for next time.">
           {entries.length > 1 && (
             <div className="recent">
@@ -15389,6 +16093,9 @@ export function NewRelease() {
               read();
             }}
           >
+            <p className="muted small">
+              The release ticket decides what is deployed. The app reads it, then opens every Jira ID in it.
+            </p>
             <div className="fields fill">
               <Field label="Jira ticket number (RFP)" hint={status.jiraAddress && `From ${status.jiraAddress}`}>
                 {input('jiraKey', { placeholder: 'ABC-12345' })}
@@ -15398,6 +16105,12 @@ export function NewRelease() {
                   {input('jiraEmail', { type: 'email', placeholder: 'first.last@company.com' })}
                 </Field>
               )}
+            </div>
+            <h3>More details from Confluence (optional)</h3>
+            <p className="muted small">
+              Adds branches, test results and dates that the ticket leaves out. It never adds a service by itself.
+            </p>
+            <div className="fields fill">
               <Field
                 label="Confluence page number"
                 hint={status.confluenceAddress && `From ${status.confluenceAddress}. A page link works too.`}
@@ -15438,11 +16151,8 @@ export function NewRelease() {
           </form>
         </Section>
 
-        {found?.errors.map((e) => (
-          <Note key={e.source + e.message} kind="bad" title={e.source} role="alert">
-            {e.message}
-          </Note>
-        ))}
+        {errors}
+        {warnings}
         {found?.sections.length > 0 && (
           <Section>
             <Field label="Part of the Confluence page">
@@ -15474,21 +16184,23 @@ export function NewRelease() {
           </div>
         )}
       </Wizard>
-      {['find', 'what'].includes(step) && found?.warnings.length > 0 && (
-        <Note kind="warn" title="Please check">
-          <ul>
-            {found.warnings.map((w) => (
-              <li key={w}>{w}</li>
-            ))}
-          </ul>
-        </Note>
-      )}
     </Page>
   );
 }
 
 /** The questions, with the list of them on top. The children are the extra first question of a new release. */
-function Wizard({ first, release, setRelease, step, setStep, onSave, saveLabel = 'Create the runbook', children }) {
+function Wizard({
+  first,
+  release,
+  setRelease,
+  findings,
+  notes,
+  step,
+  setStep,
+  onSave,
+  saveLabel = 'Create the runbook',
+  children,
+}) {
   const steps = first ? [[first, 'Find the release'], ...STEPS] : STEPS;
   const ids = steps.map(([id]) => id);
   const now = release && ids.includes(step) ? step : ids[0];
@@ -15507,6 +16219,8 @@ function Wizard({ first, release, setRelease, step, setStep, onSave, saveLabel =
             step={now}
             release={release}
             setRelease={setRelease}
+            findings={findings}
+            notes={notes}
             go={go}
             back={ids[ids.indexOf(now) - 1]}
             next={ids[ids.indexOf(now) + 1]}
@@ -15583,6 +16297,7 @@ function EditForm({ rb }) {
 import { useState } from 'react';
 import { Check } from 'lucide-react';
 import { Field, Note, Section, State, fmtDate, fmtWindow, useLoad } from './lib.jsx';
+import { Findings } from './findings.jsx';
 import { TimeZoneSelect, myTimeZone } from './time-zone.jsx';
 import { ServicePicker } from './services.jsx';
 import { Procedure } from './procedures.jsx';
@@ -15638,7 +16353,7 @@ function whatText(targets) {
 }
 
 // ---- 1. What is deployed
-function What({ release: r, setRelease }) {
+function What({ release: r, setRelease, findings, notes }) {
   const services = useLoad('/catalog');
   const setTargets = (targets) => setRelease({ ...r, targets });
   const move = (index, by) => {
@@ -15665,31 +16380,41 @@ function What({ release: r, setRelease }) {
   };
   // A service that stays chosen keeps everything that was entered for it.
   const choose = (ids) => setTargets(ids.map((id) => r.targets.find((t) => t.id === id) || newTarget(id)));
+  const ids = r.targets.map((t) => t.id);
+  // Services go before RHDH, because that is the deployment order.
+  const add = (id) => {
+    const target = newTarget(id);
+    const firstRhdh = r.targets.findIndex((t) => t.kind === 'rhdh');
+    const at = target.kind === 'service' && firstRhdh >= 0 ? firstRhdh : r.targets.length;
+    setTargets(r.targets.toSpliced(at, 0, target));
+  };
   return (
-    <Section
-      title="What is being deployed?"
-      about={`${whatText(r.targets)}. They are deployed in this order.`}
-      actions={
-        services.data && <ServicePicker services={services.data} chosen={r.targets.map((t) => t.id)} onDone={choose} />
-      }
-    >
-      {!r.targets.length && (
-        <Note kind="warn" title="Nothing is chosen yet">
-          Choose RHDH, one or more services, or both.
-        </Note>
-      )}
-      {r.targets.map((t, i) => (
-        <Target
-          key={t.id}
-          target={t}
-          place={i + 1}
-          set={(next) => setTargets(r.targets.map((x, j) => (j === i ? next : x)))}
-          remove={() => setTargets(r.targets.filter((_, j) => j !== i))}
-          up={i > 0 && (() => move(i, -1))}
-          down={i < r.targets.length - 1 && (() => move(i, 1))}
-        />
-      ))}
-    </Section>
+    <>
+      {findings && services.data && <Findings findings={findings} chosen={ids} onAdd={add} />}
+      {notes}
+      <Section
+        title="What is being deployed?"
+        about={`${whatText(r.targets)}. They are deployed in this order.`}
+        actions={services.data && <ServicePicker services={services.data} chosen={ids} onDone={choose} />}
+      >
+        {!r.targets.length && (
+          <Note kind="warn" title="Nothing is chosen yet">
+            Choose RHDH, one or more services, or both.
+          </Note>
+        )}
+        {r.targets.map((t, i) => (
+          <Target
+            key={t.id}
+            target={t}
+            place={i + 1}
+            set={(next) => setTargets(r.targets.map((x, j) => (j === i ? next : x)))}
+            remove={() => setTargets(r.targets.filter((_, j) => j !== i))}
+            up={i > 0 && (() => move(i, -1))}
+            down={i < r.targets.length - 1 && (() => move(i, 1))}
+          />
+        ))}
+      </Section>
+    </>
   );
 }
 
@@ -19528,6 +20253,36 @@ dialog::backdrop {
   width: 18px;
   height: 18px;
   margin: 0;
+}
+.says {
+  display: grid;
+  margin: 0;
+}
+.says > div {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 16px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.says dt {
+  font-weight: 600;
+}
+.says dd {
+  margin: 0;
+}
+.says dd > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.says + details {
+  margin-top: 14px;
+}
+.offered {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
 }
 .guide {
   display: grid;

@@ -135,3 +135,11 @@ export function matchText(catalog, text) {
       (e.kind === 'rhdh' && / (rhdh|plugins?) /.test(t)),
   );
 }
+
+/** Every service that a line of text names, also in short: "CIMS", "One Approval", "plugins". */
+export function servicesIn(catalog, text) {
+  const { found } = takeServices(catalog, text);
+  const portal = catalog.find((e) => e.kind === 'rhdh');
+  if (portal && !found.includes(portal) && /\b(rhdh|plugins?)\b/i.test(text)) found.push(portal);
+  return catalog.filter((e) => found.includes(e));
+}

@@ -62,6 +62,21 @@ Put the service first, then what the document is for. Capital letters, spaces, d
 
 The steps of a service only appear when that service is in the release.
 
+## What the release ticket decides
+
+The release ticket (RFP) is the source of truth. The app reads its description, then opens every Jira ID in it.
+
+| Question | Where the answer comes from |
+|---|---|
+| Which services? | The line "Deployable Service" in the release ticket. Without it, the Jira IDs: their pull requests, components and text |
+| Does the configuration, a secret or the database change? | The release ticket first, then its Jira IDs |
+| For which service, and which names? | The lines that name a service or a variable, such as `CIMS Service: CIMS_URL` |
+| Branches, test results, missing dates | The Confluence page. It never adds a service by itself |
+
+- A "No" in the release ticket is followed. If a Jira ID says otherwise, you see it under **Please check**.
+- If the ticket says "Yes" but not for which service, the app asks you.
+- A service is only found when its name is in your list under **Settings**.
+
 ## Services: add, change, remove
 
 **Add.** Fill in at least the name. The other fields fill in the commands in the steps, so a runbook shows the real deployment name and repository. A document that was waiting for this service is used at once.
@@ -137,6 +152,7 @@ Text inside a picture cannot be read, so write a command as text too. The app re
 ## What is new
 
 **December 2026**
+- The release ticket (RFP) decides what is deployed. The app opens every Jira ID in it and shows what it understood, with the reason.
 - A document can be for one service. The file name says which one.
 - The word Special in a file name adds steps after the general ones.
 - A file that is taken out of the `documents` folder is no longer used.
