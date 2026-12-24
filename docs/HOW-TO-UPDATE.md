@@ -1,24 +1,102 @@
-# Your Word documents
+# How to update services and procedures
 
-The runbook is built from your own Word files. You do not convert anything.
+This is the one guide for keeping the runbooks up to date. You can read it in the app too: choose **How to update** in the top menu. Everything here is done in the browser. No code is changed, and there is no limit on the number of services or documents.
 
-## Upload them
+## The five rules
 
-1. Open the app and choose **Procedures** in the top menu.
-2. Drag all your `.docx` files onto **Drop your Word files here**, or click **Choose Word files** and select them all.
-3. Read the result. It shows, for each file, what it is used for and how many steps and pictures were found.
-4. Look at the table. If **Used for** is wrong, choose the right one from the list.
-5. Click a document name to see the steps that were found.
+1. **The file name decides.** It says what a document is for, and for which service.
+2. **No service in the name means all services.** `Service-Deployment.docx` is for everybody. `CIMS-Deployment.docx` is only for the CIMS Service.
+3. **A service's own document goes first.** It is used in place of the general one. All other services keep the general one.
+4. **The word Special adds steps.** `CIMS-Special-Steps.docx` keeps the general steps and puts the special ones after them.
+5. **No passwords or tokens**, not in the text and not in screenshots. Write the name of the variable only.
 
-A file with the same name becomes the next version. To use a file with a new name, click **Replace** in its row.
+## I want to...
 
-## No Word file? Write the steps in the app
+| What you want | What you do |
+|---|---|
+| Add a service | **Settings**, **Add a service**, fill in the names, **Save service** |
+| Rename or change a service | **Settings**, choose the service, change it, **Save service** |
+| Remove a service | **Settings**, choose the service, **Remove** |
+| Add a document | **Procedures**, drop the Word file on the page |
+| Change a document | **Procedures**, upload the file again with the same name, or choose **Replace** in its row |
+| Remove a document | **Procedures**, **Stop using** in its row |
+| Give a service its own steps | Put its name in the file name and upload the file |
+| Write steps without Word | **Procedures**, **Write the steps**, and choose the service |
+| Correct what a document is for | **Procedures**, change the lists in its row |
 
-Choose **Write the steps** on the Procedures page, or **Write the steps here** in the questions of a release. For each step, type what to do. Where, what you should see, and what to do if it goes wrong are optional. The microphone types what you say.
+You need the level Administrator to change services. If you cannot see a button, ask an administrator.
 
-The steps are saved as a normal Word file in the `documents` folder, for example `Database changes - written in the app.docx`. Later you can choose **Change the steps** in the app, or open the file in Word. Never type a password or a token.
+## Name your files
 
-A step that is needed for one release only does not belong here: use **Add a step** inside that runbook.
+Put the service first, then what the document is for. Capital letters, spaces, dashes and version numbers do not matter.
+
+| File name | Used for | Which services |
+|---|---|---|
+| `Pre-Deployment.docx` | Pre-deployment | All services |
+| `Service-Deployment.docx` | Service deployment | All services |
+| `Service-Config-Changes.docx` | Service config changes | All services |
+| `Update-hcv-secrets.docx` | Vault secrets | All services |
+| `Config-Update.docx` | Config and secret commands (RHDH and services) | All services |
+| `Database-Changes.docx` | Database changes | All services |
+| `Post-Deployment.docx` | Post-deployment | All services |
+| `Rollback.docx` | Rollback | All services |
+| `deploy-rhdh-uat-prod-cob.docx` | RHDH deployment | RHDH |
+| `CIMS-Deployment.docx` | Service deployment | CIMS Service |
+| `CIMS.docx` | Service deployment | CIMS Service |
+| `CIMS-Special-Steps.docx` | Service deployment | CIMS Service |
+| `OneApproval-Config.docx` | Service config changes | OneApproval Service |
+| `OneApproval-Vault-Secrets.docx` | Vault secrets | OneApproval Service |
+| `Workspace-Manager-Rollback.docx` | Rollback | Workspace Manager |
+
+- The name of the service is the one under **Settings**. The Lightspeed name and the deployment name work too.
+- One file can be for two services: `CIMS-and-ETL-Deployment.docx`.
+- If the name is not clear, the upload result says so. Choose the right service in the row of the document. Your choice then goes before the file name.
+
+## Which document is used
+
+| Part of the runbook | When a service has its own document |
+|---|---|
+| Deployment, configuration, Vault | Its own document is used **in place of** the general one |
+| The same, with **Special** in the file name | General steps first, **then** the special ones |
+| Checks before and after, database, rollback | General steps first, **then** those of the service |
+
+The steps of a service only appear when that service is in the release.
+
+## Services: add, change, remove
+
+**Add.** Fill in at least the name. The other fields fill in the commands in the steps, so a runbook shows the real deployment name and repository. A document that was waiting for this service is used at once.
+
+**Change.** Commands in the runbooks use the new values. If you rename a service, check that the file names still contain its name, or choose the service in the row of the document.
+
+**Remove.** The service is no longer offered for a new release. Its own documents are kept but not used, and the Procedures page says so in red. They are never used for another service by mistake.
+
+## Documents: add, change, remove
+
+**Add.** Open **Procedures** and drop up to 20 Word files at once. Read the result: it shows for each file what it is used for, for which service, and how many steps and pictures were found. Click a document name to see its steps.
+
+**Change.** Upload the file again with the same name. It becomes the next version, and the older one stays in the list of versions. For a file with another name, choose **Replace** in the row.
+
+**Remove.** Choose **Stop using**. A service without its own document goes back to the general one. If there is no general one either, the runbook shows in red which steps are missing.
+
+**The documents folder.** Files in the `documents` folder of the app are followed by themselves. Save a file there and the app reads it within a few seconds. Take a file out and it is no longer used. A file you uploaded from another folder is a copy: after a change, upload it again.
+
+## Write steps without Word
+
+Choose **Write the steps** on the Procedures page, or **Write the steps here** in the questions of a release. Say which service the steps are for, then type what to do. The other boxes are optional. The microphone types what you say.
+
+The steps are kept as a normal Word file in the `documents` folder. Later, choose **Change the steps** in the app or open the file in Word.
+
+A step for one release only does not belong here. Use **Add a step** inside that runbook.
+
+## What happens to runbooks you already have
+
+| Runbook | What happens after an update |
+|---|---|
+| Preparing | Takes over the new steps by itself |
+| Deploying, or waiting for updates | Shows **Newer procedures are available** and changes only when you choose **Use the new text** |
+| Closed | Stays as it was |
+
+Finished steps stay finished.
 
 ## Fix a problem
 
@@ -26,45 +104,9 @@ Under the table, **Problems in your documents** lists what is wrong and how to f
 
 1. Open the Word file, make the change and save it.
 2. Next to the problem, choose **Upload the fixed file**.
-3. The check runs by itself. A fixed problem leaves the list, and a green box names it.
+3. A fixed problem leaves the list, and a green box names it.
 
-## Change a document: text and pictures
-
-**Automatic:** keep your Word files in the `documents` folder of the app (or the folder in `RUNBOOK_DOCS_DIR`). Open a file there, change the text, add or remove pictures, and save. The app reads it again within a few seconds.
-
-**By hand:** upload the changed file on the Procedures page. A file that was uploaded from another folder is a copy, so changing the original alone changes nothing here.
-
-What happens to your runbooks:
-
-- **Preparing:** the runbook takes over the new text and pictures by itself.
-- **Deploying or waiting for updates:** it shows **Newer procedures are available**, and changes only when you choose **Use the new text**. The steps never change in the middle of a deployment.
-- **Closed:** it stays as it was.
-
-Finished steps stay finished.
-
-## File names that are recognized
-
-| File | Used for |
-|---|---|
-| Pre-Deployment.docx | Pre-deployment |
-| deploy-rhdh-uat-prod-cob.docx | RHDH deployment |
-| Service-Deployment.docx | Service deployment |
-| Post-Deployment.docx | Post-deployment |
-| Service-Config-Changes.docx | Service config changes |
-| Update-hcv-secrets.docx | Vault secrets |
-| Config-Update.docx | Config and secret commands |
-| a name with "rollback" or "backout" | Rollback |
-| a name with "database" | Database changes |
-
-Until you upload your own, a built-in example is used, and the runbook says so.
-
-## Screenshots
-
-Pictures inside the document stay next to their step, in the runbook and in the Word, PDF and HTML files you can save from it. PNG and JPG work. If the page says a picture could not be shown, open the document in Word, copy the picture, use Paste Special and choose PNG.
-
-Text inside a screenshot cannot be read. If a command is only in a picture, also write it as text. Check screenshots for passwords and tokens before you upload: the app removes them from text, but not from pictures.
-
-## Write steps so they are found
+## Write steps so the app finds them
 
 Best:
 
@@ -85,3 +127,17 @@ Also fine: lines that start with `[1]`, `[2]`, `[3]`. If a file has neither, eve
 - These names are filled in for each release: `<NAMESPACE>` `<CHG_NUMBER>` `<RFP_ID>` `<RELEASE_BRANCH>` `<SERVICE_NAME>` `<SERVICE_REPO>` `<DEPLOYMENT_NAME>` `<CONFIGMAP_NAME>` `<VAULT_PATH>` `<BUILD_NUMBER>` `<PREVIOUS_BUILD>` `<DEPLOYER>` `<SECONDARY_DEPLOYER>`
 
 An old `.doc` file has to be saved as `.docx` in Word first.
+
+## Screenshots
+
+Pictures stay next to their step, in the runbook and in the files you download. PNG and JPG work. If a picture could not be shown, copy it in Word, use Paste Special and choose PNG.
+
+Text inside a picture cannot be read, so write a command as text too. The app removes passwords and tokens from text, but not from pictures: check them before you upload.
+
+## What is new
+
+**December 2026**
+- A document can be for one service. The file name says which one.
+- The word Special in a file name adds steps after the general ones.
+- A file that is taken out of the `documents` folder is no longer used.
+- This guide can be read inside the app.

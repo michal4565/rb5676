@@ -22,7 +22,7 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 ## First-time setup
 
 1. **Sign-in**: fill in the LDAP lines in `.env`. See [docs/LDAP-LOGIN.md](docs/LDAP-LOGIN.md).
-2. **Procedures**: upload your Word files. See [docs/WORD-DOCUMENTS.md](docs/WORD-DOCUMENTS.md).
+2. **Procedures**: upload your Word files, any number of them, for all services or for one. All rules are in [docs/HOW-TO-UPDATE.md](docs/HOW-TO-UPDATE.md), which the app shows under **How to update**.
 3. **Settings**: enter the namespace and the missing service details.
 4. **Deployment history**: add the build that runs in PROD today for each service. Without it, a runbook cannot name the build to roll back to.
 5. **Jira and Confluence**: add the addresses and tokens to `.env`, restart, then choose **Test the connections** under Settings.

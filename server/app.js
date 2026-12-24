@@ -2,6 +2,7 @@
 import path from 'node:path';
 import express from 'express';
 import { ROOT } from './config.js';
+import { docsInUse } from './documents/scope.js';
 import { DEFAULT_CATALOG, DEFAULT_SETTINGS } from './catalog.js';
 import { watchDocumentsFolder } from './documents/folder.js';
 import { refreshPrepared } from './runbook/refresh.js';
@@ -51,6 +52,8 @@ export async function createApp({ store, config }) {
     settings: () => ({ ...DEFAULT_SETTINGS, ...store.get('app', 'settings') }),
     catalog: () => store.get('app', 'catalog')?.items || DEFAULT_CATALOG,
   };
+  /** The procedures in use, with the services each one is for. */
+  shared.docs = () => docsInUse(store.list('documents'), shared.catalog());
   shared.view = new RunbookView(shared);
   // After a document changed. The runbooks that are still being prepared then follow.
   shared.documentsChanged = () => refreshPrepared(shared);

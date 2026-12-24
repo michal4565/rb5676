@@ -21,12 +21,12 @@ export function guessRole(name) {
   if (/roll ?back|back ?out/.test(n)) return 'rollback';
   if (/\b(db|database|schema)\b/.test(n)) return 'database';
   if (/hcv|vault|secret/.test(n)) return 'vault-secrets';
-  if (/service.*config/.test(n)) return 'service-config';
+  if (/\bservices?\b.*config/.test(n)) return 'service-config';
   if (/configmap|rhdh.*config/.test(n)) return 'rhdh-config';
   if (/config/.test(n)) return 'config-update';
   if (/\bpre\b/.test(n)) return 'pre-deployment';
   if (/\bpost\b/.test(n)) return 'post-deployment';
   if (/rhdh/.test(n)) return 'rhdh-deployment';
-  if (/service.*deploy/.test(n)) return 'service-deployment';
+  if (/\bservices?\b.*deploy/.test(n)) return 'service-deployment';
   return 'reference';
 }

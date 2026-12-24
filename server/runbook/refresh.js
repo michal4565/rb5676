@@ -1,18 +1,11 @@
 // Keeps runbooks up to date with the Word documents.
 import { log, now } from '../helpers.js';
-import { generate } from './generate.js';
+import { changedDocuments, generate } from './generate.js';
 
 /** Builds the steps again. Steps that are still there keep their status, comment and pictures. */
-export function rebuild(rb, release, { store, catalog }) {
-  const docs = store.list('documents');
-  Object.assign(rb, generate({ draft: release, docs, catalog: catalog(), previous: rb }), { release });
+export function rebuild(rb, release, { docs, catalog }) {
+  Object.assign(rb, generate({ draft: release, docs: docs(), catalog: catalog(), previous: rb }), { release });
 }
-
-const versions = (documents) =>
-  documents
-    .map((d) => `${d.id} ${d.version}`)
-    .sort()
-    .join();
 
 /**
  * Runs after a document changed. A runbook that is still being prepared takes the new text by itself.
@@ -20,15 +13,15 @@ const versions = (documents) =>
  * shows "Newer procedures are available" and waits for a click.
  */
 export async function refreshPrepared(shared) {
-  const { store, catalog } = shared;
+  const { store, docs, catalog } = shared;
   for (const { id } of store.list('runbooks').filter((rb) => rb.status === 'preparing')) {
     const rb = store.get('runbooks', id);
-    const { documents } = generate({ draft: rb.release, docs: store.list('documents'), catalog: catalog() });
-    if (versions(documents) === versions(rb.documents)) continue;
+    const fresh = generate({ draft: rb.release, docs: docs(), catalog: catalog() });
+    if (!changedDocuments(rb, fresh).length) continue;
     await store.update('runbooks', id, (current) => {
       if (current.status !== 'preparing') return;
       rebuild(current, current.release, shared);
-      log(current, 'Orion Runbook', 'Took over the newest text and pictures of the Word documents');
+      log(current, 'Orion Runbook', 'Took over the changed Word documents');
       current.updatedAt = now();
     });
   }

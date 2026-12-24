@@ -14,6 +14,7 @@ import { DocumentPage, Documents } from './documents.jsx';
 import { Dashboard } from './dashboard.jsx';
 import { History } from './history.jsx';
 import { Settings } from './settings.jsx';
+import { Guide } from './guide.jsx';
 import { Usage } from './usage.jsx';
 
 const SCREENS = [
@@ -26,6 +27,7 @@ const SCREENS = [
   [/^\/dashboard$/, () => <Dashboard />],
   [/^\/history$/, () => <History />],
   [/^\/settings$/, () => <Settings />],
+  [/^\/guide$/, () => <Guide />],
   [/^\/usage$/, () => <Usage />],
 ];
 function Screen({ path }) {
@@ -46,6 +48,7 @@ const MENU = [
   ['/documents', 'Procedures', /^\/documents/],
   ['/history', 'Deployment history', /^\/history/],
   ['/settings', 'Settings', /^\/settings/],
+  ['/guide', 'How to update', /^\/guide/],
 ];
 
 const ADMIN_MENU = [['/usage', 'Usage', /^\/usage/]];

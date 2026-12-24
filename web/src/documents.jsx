@@ -41,7 +41,9 @@ function DropArea({ onFiles, busy }) {
         <strong>Drop your Word files here</strong>
         <p className="muted small">
           Word documents (.docx), up to 20 at once. Screenshots inside them stay next to their step. The file name
-          decides what each one is used for, and you can change that below.
+          decides what each one is used for, and you can change that below. Is a file for one service only? Put the name
+          of the service in the file name, such as <b>CIMS-Deployment.docx</b>. Add the word <b>Special</b> when its
+          steps come after the general ones, not in place of them.
         </p>
       </div>
       <ChooseWord label={busy ? 'Reading' : 'Choose Word files'} multiple primary disabled={busy} onFiles={onFiles} />
@@ -49,12 +51,21 @@ function DropArea({ onFiles, busy }) {
   );
 }
 
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function usedFor(r, roles) {
+  if (r.unknown) return `not used yet, because "${r.unknown}" is not in your list of services`;
+  if (r.role === 'reference') return 'not used in runbooks. Choose below what it is for';
+  if (r.role.startsWith('rhdh-')) return `used for "${roles[r.role]}"`;
+  return `used for "${roles[r.role]}", ${r.services.length ? `only ${r.serviceNames.join(' and ')}` : 'all services'}`;
+}
+
 function resultText(r, roles) {
   if (!r.ok) return r.error;
   if (r.unchanged) return 'the same as before, so nothing changed';
   const parts = [
-    `used for "${roles[r.role]}"`,
-    `${r.stepCount} steps`,
+    usedFor(r, roles),
+    count(r.stepCount, 'step'),
     `${r.pictures} ${r.pictures === 1 ? 'picture' : 'pictures'}`,
   ];
   if (r.lostPictures)
@@ -63,9 +74,54 @@ function resultText(r, roles) {
   return parts.join(', ');
 }
 
+// These can be written for each service. With them, a document of one service can also take the general one's place.
+const PER_SERVICE = ['service-deployment', 'service-config', 'vault-secrets', 'config-update'];
+const hasScope = (role) => role !== 'reference' && !role.startsWith('rhdh-');
+
+/** Which services a document is for. */
+function Scope({ doc, services, onChange, canEdit }) {
+  if (doc.starter || !hasScope(doc.role)) return null;
+  const isOne = doc.services.length > 0;
+  if (!canEdit)
+    return <div className="small muted">{isOne ? `Only ${doc.serviceNames.join(' and ')}` : 'All services'}</div>;
+  const value = doc.unknown ? '?' : doc.services.join(',');
+  return (
+    <div className="scope">
+      {doc.unknown && <State kind="bad">Not used: "{doc.unknown}" is not in your services</State>}
+      <select
+        aria-label={`Services for ${doc.name}`}
+        value={value}
+        onChange={(e) => onChange({ services: e.target.value ? e.target.value.split(',') : [] })}
+      >
+        {doc.unknown && <option value="?">Choose the service</option>}
+        <option value="">All services</option>
+        {isOne && !services.some((s) => s.id === value) && (
+          <option value={value}>Only {doc.serviceNames.join(' and ')}</option>
+        )}
+        {services.map((s) => (
+          <option key={s.id} value={s.id}>
+            Only {s.name}
+          </option>
+        ))}
+      </select>
+      {isOne && PER_SERVICE.includes(doc.role) && (
+        <select
+          aria-label={`How ${doc.name} is used`}
+          value={doc.adds ? 'adds' : ''}
+          onChange={(e) => onChange({ adds: !!e.target.value })}
+        >
+          <option value="">In place of the general steps</option>
+          <option value="adds">After the general steps</option>
+        </select>
+      )}
+    </div>
+  );
+}
+
 export function Documents() {
   const { status, run, canEdit } = useApp();
   const state = useLoad('/documents');
+  const services = useLoad('/catalog').data || [];
   const [results, setResults] = useState([]);
   const [busy, setBusy] = useState(false);
 
@@ -137,6 +193,7 @@ export function Documents() {
             ))}
           </select>
         )}
+        <Scope doc={doc} services={services} canEdit={canEdit} onChange={(body) => change(doc, body, 'Saved')} />
       </td>
       <td>
         {doc.starter ? (
@@ -208,11 +265,20 @@ export function Documents() {
   return (
     <Page
       title="Procedures"
-      about="The Word documents every runbook is built from. Upload a newer version at any time; the old one is kept."
+      about={
+        <>
+          The Word documents every runbook is built from. Add, change or remove them at any time.{' '}
+          <Link to="/guide">How to update</Link>
+        </>
+      }
     >
       {canEdit && <DropArea busy={busy} onFiles={(files) => upload(files)} />}
       {results.length > 0 && (
-        <Note kind={results.some((r) => !r.ok || r.lostPictures) ? 'warn' : 'good'} title="Result" role="status">
+        <Note
+          kind={results.some((r) => !r.ok || r.lostPictures || r.unknown) ? 'warn' : 'good'}
+          title="Result"
+          role="status"
+        >
           <ul>
             {results.map((r) => (
               <li key={r.name}>
@@ -235,6 +301,7 @@ export function Documents() {
         <WriteSteps
           {...writing}
           title={status.roles[writing.role]}
+          services={hasScope(writing.role) ? services : []}
           onClose={() => setWriting(null)}
           onSaved={state.reload}
         />
@@ -246,7 +313,11 @@ export function Documents() {
               <Table columns={['Used for', 'Word document', 'Steps', 'Pictures', 'Steps with TBD', '']}>
                 {Object.entries(status.roles).flatMap(([role, label]) => {
                   const docs = documents.filter((d) => d.role === role);
-                  return docs.length ? docs.map((d) => documentRow(role, label, d)) : [emptyRow(role, label)];
+                  const hasGeneral = docs.some((d) => !d.services.length && !d.unknown);
+                  return [
+                    !hasGeneral && emptyRow(role, docs.length ? `${label}, all other services` : label),
+                    ...docs.map((d) => documentRow(role, label, d)),
+                  ];
                 })}
               </Table>
             </Section>
@@ -337,7 +408,7 @@ export function DocumentPage({ id }) {
         <Page
           title={d.title}
           back={<Link to="/documents">Procedures</Link>}
-          about={`${d.starter ? 'Built-in example' : `${d.name}, version ${d.version}`}. Used for ${status.roles[d.role]}.`}
+          about={`${d.starter ? 'Built-in example' : `${d.name}, version ${d.version}`}. Used for ${status.roles[d.role]}${d.services.length ? `, only ${d.serviceNames.join(' and ')}` : ''}.`}
         >
           <Section
             title={`Steps found: ${d.steps.length}`}

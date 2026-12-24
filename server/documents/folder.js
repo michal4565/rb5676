@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { importDocument } from './import.js';
+import { docId, importDocument } from './import.js';
 import { ROLES } from './roles.js';
 
 const IN_USE = ['EBUSY', 'EPERM', 'EACCES']; // Word is still writing the file
@@ -18,7 +18,7 @@ export async function filesIn(dir) {
  * What was read is remembered, so an old file in the folder never replaces a newer one that was uploaded.
  */
 export async function loadDocumentsFolder(store, config) {
-  let changed = 0;
+  let changed = await forgetRemoved(store, config);
   for (const file of await filesIn(config.docsDir)) {
     try {
       const buffer = await fs.readFile(path.join(config.docsDir, file));
@@ -26,7 +26,7 @@ export async function loadDocumentsFolder(store, config) {
       const seen = store.get('app', 'documents-folder')?.files || {};
       if (seen[file] === sha) continue;
       const { doc, unchanged } = await importDocument(store, { name: file, buffer, by: 'documents folder' });
-      await store.put('app', 'documents-folder', { files: { ...seen, [file]: sha } });
+      await store.put('app', 'documents-folder', { dir: config.docsDir, files: { ...seen, [file]: sha } });
       if (unchanged) continue;
       changed++;
       console.log(`Loaded ${file} as "${ROLES[doc.role]}", ${doc.steps.length} steps.`);
@@ -35,6 +35,39 @@ export async function loadDocumentsFolder(store, config) {
     }
   }
   return changed;
+}
+
+/**
+ * A file that was taken out of the folder is no longer used. Its text is kept, and it is used again when the
+ * file comes back. Nothing happens when the folder itself cannot be reached, or when it is another folder.
+ */
+async function forgetRemoved(store, config) {
+  const { dir, files = {} } = store.get('app', 'documents-folder') || {};
+  if (dir !== config.docsDir) {
+    await store.put('app', 'documents-folder', { dir: config.docsDir, files });
+    return 0;
+  }
+  const isGone = async () => {
+    const there = await fs.readdir(config.docsDir).catch(() => null);
+    return there ? Object.keys(files).filter((f) => !there.includes(f)) : [];
+  };
+  if (!(await isGone()).length) return 0;
+  // Word takes a file away for a moment while it saves, so look twice.
+  await new Promise((done) => setTimeout(done, Math.min(config.docsEvery, 2000)));
+  let removed = 0;
+  const left = { ...files };
+  for (const file of await isGone()) {
+    const doc = store.get('documents', docId(file));
+    // A newer version that was uploaded in the app stays.
+    if (doc && !doc.archived && doc.sha === files[file]) {
+      await store.put('documents', doc.id, { ...doc, archived: true });
+      console.log(`${file} was taken out of the documents folder, so it is no longer used.`);
+      removed++;
+    }
+    delete left[file];
+  }
+  await store.put('app', 'documents-folder', { dir, files: left });
+  return removed;
 }
 
 /** Looks at the folder every few seconds. onChange runs after a document got a new version. */

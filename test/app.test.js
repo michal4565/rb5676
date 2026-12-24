@@ -537,3 +537,68 @@ test('a Word file saved in the documents folder reaches the runbook by itself', 
   assert.equal(rb.newerDocs.length, 1);
   assert.match(rb.phases.find((p) => p.id === 'post').steps[0].action, /Uploaded text/);
 });
+
+test('a document for one service: added, given to another service, and removed from the folder', async () => {
+  const { draft } = (
+    await call('POST', '/api/import', {
+      jiraKey: 'DEMO-500',
+      jiraEmail: 'a.b@example.com',
+      confluenceUrl: 'https://c.example/pages/viewpage.action?pageId=77',
+      query: 'December 29',
+    })
+  ).body;
+  const { id } = (await call('POST', '/api/runbooks', { ...draft, title: 'Own documents' })).body;
+  const stepsOf = async (target) => {
+    const { phases } = (await call('GET', `/api/runbooks/${id}`)).body;
+    return phases.find((p) => p.id === `deploy.${target}`).steps.map((s) => s.title);
+  };
+  const until = async (isDone, what) => {
+    for (let i = 0; i < 100; i++) {
+      if (await isDone()) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.fail(what);
+  };
+  const general = await stepsOf('cims-services');
+  const steps = [{ title: 'Deploy PROD the CIMS way', action: 'Run it' }];
+  const body = { role: 'service-deployment', steps, services: ['cims-services'] };
+  const doc = (await call('POST', '/api/documents/written', body)).body;
+  assert.deepEqual(
+    [doc.name, doc.serviceNames],
+    ['CIMS Service - Service deployment - written in the app.docx', ['CIMS Service']],
+  );
+  assert.deepEqual(await stepsOf('cims-services'), ['Deploy PROD the CIMS way']);
+  assert.deepEqual(await stepsOf('oneapproval'), general, 'the other services keep the general steps');
+
+  await call('PATCH', `/api/documents/${doc.id}`, { services: ['oneapproval'] });
+  assert.deepEqual(await stepsOf('cims-services'), general);
+  await call('PATCH', `/api/documents/${doc.id}`, { adds: true });
+  assert.deepEqual(await stepsOf('oneapproval'), [...general, 'Deploy PROD the CIMS way']);
+  assert.equal((await call('PATCH', `/api/documents/${doc.id}`, { services: ['nobody'] })).status, 400);
+
+  // Out of the folder: no longer used. Back again: used again, still for the service that was chosen.
+  const file = path.join(config.docsDir, doc.name);
+  const saved = await fs.readFile(file);
+  await new Promise((r) => setTimeout(r, 200)); // the folder has been read once with this file
+  await fs.rm(file);
+  await until(async () => (await stepsOf('oneapproval')).length === general.length, 'the removed file is still used');
+  await fs.writeFile(file, saved);
+  await until(async () => (await stepsOf('oneapproval')).length === general.length + 1, 'the file did not come back');
+});
+
+test('a document for an unknown service waits until that service is added', async () => {
+  const form = new FormData();
+  form.append('files', new Blob(['# Billing\n\n[1] Deploy PROD\n\nDo it']), 'Billing-Service-Deployment.md');
+  await call('POST', '/api/documents', form);
+  const find = async () => {
+    const { documents, problems } = (await call('GET', '/api/documents')).body;
+    const doc = documents.find((d) => d.name.startsWith('Billing'));
+    return [doc.unknown, doc.serviceNames, problems.some((p) => /"billing"/.test(p.text))];
+  };
+  assert.deepEqual(await find(), ['billing', [], true]);
+  const services = (await call('GET', '/api/catalog')).body;
+  await call('PUT', '/api/catalog', [...services, { name: 'Billing Service', kind: 'service' }]);
+  assert.deepEqual(await find(), ['', ['Billing Service'], false]);
+  await call('PUT', '/api/catalog', services);
+  assert.deepEqual(await find(), ['billing', [], true], 'the service was removed again');
+});

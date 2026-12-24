@@ -2,7 +2,7 @@
 // choosing some of them for a release, and editing one of them in Settings.
 import { useEffect, useRef, useState } from 'react';
 import { Check, Plus, Search } from 'lucide-react';
-import { Empty, Field, Loaded, Section, api, useApp, useLoad } from './lib.jsx';
+import { Empty, Field, Link, Loaded, Section, api, useApp, useLoad } from './lib.jsx';
 
 const matches = (service, text) =>
   [service.name, service.build, service.deployment, service.repo, ...(service.aliases || [])]
@@ -129,6 +129,10 @@ function ServiceEditor({ items, onSaved }) {
   const { run, isAdmin } = useApp();
   const [find, setFind] = useState('');
   const [openId, setOpenId] = useState(items[0]?.id);
+  // The guide opens this page at the list of services.
+  useEffect(() => {
+    if (location.hash === '#services') document.getElementById('services')?.scrollIntoView();
+  }, []);
   const [draft, setDraft] = useState(null); // the changes to the open service that are not saved yet
 
   const open = (id) => {
@@ -159,8 +163,14 @@ function ServiceEditor({ items, onSaved }) {
 
   return (
     <Section
+      id="services"
       title={`Services (${items.length})`}
-      about="These names fill the commands in the steps."
+      about={
+        <>
+          These names fill the commands in the steps, and tell which documents are for which service.{' '}
+          <Link to="/guide">How to update</Link>
+        </>
+      }
       actions={isAdmin && <button onClick={() => open('')}>Add a service</button>}
       flush
     >

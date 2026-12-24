@@ -195,7 +195,7 @@ function updates(v) {
 
 function phaseSection(v, phase, home) {
   const r = v.release;
-  const suffix = (s) => (phase.id === 'close' ? r.targets.find((t) => t.id === s.targetId)?.name : '');
+  const suffix = (s) => (phase.targetId ? '' : r.targets.find((t) => t.id === s.targetId)?.name);
   const recordAt = home && `${home}?part=${encodeURIComponent(phase.id)}`;
   const toBlock = (s) => stepBlock(s, suffix(s), r.timeZone, recordAt);
   const blocks = [];

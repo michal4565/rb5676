@@ -73,4 +73,7 @@ A saved runbook holds a copy of its steps, so a later change to a document does 
 | Add a kind of document, or change how steps are placed | `skills/change-the-steps.md` |
 | Change a screen | `skills/change-a-screen.md` |
 | Move the app to another computer | `skills/move-the-app.md` |
-| Word files, sign-in | `docs/WORD-DOCUMENTS.md`, `docs/LDAP-LOGIN.md` |
+| Rules for services and Word files | `docs/HOW-TO-UPDATE.md` |
+| Sign-in | `docs/LDAP-LOGIN.md` |
+
+`docs/HOW-TO-UPDATE.md` is the one guide for users, and the app shows it under **How to update**. When a rule or a button for services or documents changes, change that guide in the same commit, and add a line under "What is new".

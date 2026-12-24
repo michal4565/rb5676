@@ -2,8 +2,9 @@
 import multer from 'multer';
 import { fail, now, oneOf } from '../helpers.js';
 import { checkDocs } from '../documents/checks.js';
-import { importDocument } from '../documents/import.js';
+import { docId, importDocument } from '../documents/import.js';
 import { ROLES } from '../documents/roles.js';
+import { cleanServices, resolveDoc } from '../documents/scope.js';
 import { loadDocumentsFolder } from '../documents/folder.js';
 import { writeProcedure } from '../documents/write.js';
 import { who } from '../auth/routes.js';
@@ -11,20 +12,31 @@ import { who } from '../auth/routes.js';
 const MB = 1024 * 1024;
 
 /** The document without its text, for lists. */
-const brief = ({ html, steps, notes, ...d }) => ({
+const withoutText = ({ html, steps, notes, ...d }) => ({
   ...d,
   stepCount: steps.length,
   tbd: steps.filter((s) => s.tbd).length,
   pictures: (html.match(/<img /g) || []).length,
 });
 
-export function addDocumentRoutes(api, { store, config, activity, documentsChanged }) {
+export function addDocumentRoutes(api, { store, config, catalog, docs, activity, documentsChanged }) {
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 40 * MB, files: 20 } });
 
-  const overview = () => {
-    const docs = store.list('documents').filter((d) => !d.archived);
-    return { documents: docs.map(brief), problems: checkDocs(docs.filter((d) => !d.starter)), checkedAt: now() };
+  const nameOf = (id) => catalog().find((c) => c.id === id)?.name || id;
+  const withNames = (d) => ({ ...d, serviceNames: d.services.map(nameOf) });
+  const resolved = (doc) => withNames(resolveDoc(doc, catalog()));
+  const brief = (doc) => withoutText(resolved(doc));
+  /** A new file that takes the place of a document for one service is for that service too, whatever its name is. */
+  const keepScope = (replaced, name) => {
+    const { services = [], adds } = replaced && replaced.id !== docId(name) ? resolved(replaced) : {};
+    return services.length ? { services, adds } : {};
   };
+
+  const overview = () => ({
+    documents: docs().map((d) => withoutText(withNames(d))), // docs() has worked out the services already
+    problems: checkDocs(docs().filter((d) => !d.starter)),
+    checkedAt: now(),
+  });
   api.get('/documents', (req, res) => res.json(overview()));
 
   /** The button "Check again". It also reads files that were changed in the documents folder. */
@@ -42,7 +54,7 @@ export function addDocumentRoutes(api, { store, config, activity, documentsChang
       .filter((d) => d.id === doc.id)
       .map(brief)
       .sort((a, b) => b.version - a.version);
-    res.json({ ...doc, versions });
+    res.json({ ...resolved(doc), versions });
   });
 
   api.post('/documents', upload.array('files', 20), async (req, res) => {
@@ -61,6 +73,8 @@ export function addDocumentRoutes(api, { store, config, activity, documentsChang
           name,
           buffer: file.buffer,
           role: role || replaced?.role,
+          // The new file is for the same service, also when its name does not say so.
+          ...keepScope(replaced, name),
           by,
         });
         if (replaced && replaced.id !== doc.id)
@@ -86,7 +100,9 @@ export function addDocumentRoutes(api, { store, config, activity, documentsChang
   api.post('/documents/written', async (req, res) => {
     const by = who(req);
     const role = oneOf(req.body.role, Object.keys(ROLES), 'document type');
-    const doc = await writeProcedure(store, config, { role, steps: req.body.steps, by });
+    const old = req.body.id && (store.get('documents', req.body.id) || fail(404, 'Document not found'));
+    const services = cleanServices(req.body.services, catalog()).map((id) => catalog().find((c) => c.id === id));
+    const doc = await writeProcedure(store, config, { role, steps: req.body.steps, by, services, old });
     activity.record(req.user, 'procedure', `Wrote the steps for ${ROLES[role]}`, `/documents/${doc.id}`);
     await documentsChanged();
     res.json(brief(doc));
@@ -96,10 +112,18 @@ export function addDocumentRoutes(api, { store, config, activity, documentsChang
     who(req);
     const { archived } = req.body;
     const doc = await store.update('documents', req.params.id, (d) => {
-      if (req.body.role) d.role = oneOf(req.body.role, Object.keys(ROLES), 'document type');
+      if (req.body.role) {
+        d.role = oneOf(req.body.role, Object.keys(ROLES), 'document type');
+        d.autoRole = false;
+      }
+      if ('services' in req.body) d.services = cleanServices(req.body.services, catalog());
+      if ('adds' in req.body) d.adds = !!req.body.adds;
       if ('archived' in req.body) d.archived = !!req.body.archived;
     });
-    const what = archived ? `Stopped using ${doc.name}` : `${doc.name} is now used for ${ROLES[doc.role]}`;
+    const now = resolved(doc);
+    const what = archived
+      ? `Stopped using ${doc.name}`
+      : `${doc.name} is now used for ${ROLES[now.role]}, ${now.serviceNames.join(' and ') || 'all services'}`;
     activity.record(req.user, 'procedure', what, `/documents/${doc.id}`);
     await documentsChanged();
     res.json(brief(doc));

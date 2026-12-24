@@ -21,7 +21,7 @@ import { confluenceAccount } from '../sources/confluence.js';
 
 const clean = (value, max) => redact(str(value, max)).text;
 
-export function addSettingsRoutes(api, { store, config, settings, catalog, activity }) {
+export function addSettingsRoutes(api, { store, config, settings, catalog, activity, documentsChanged }) {
   api.get('/status', (req, res) =>
     res.json({
       storage: store.status(),
@@ -94,6 +94,7 @@ export function addSettingsRoutes(api, { store, config, settings, catalog, activ
     });
     if (new Set(items.map((i) => i.id)).size !== items.length) fail(400, 'Two services have the same name.');
     await store.put('app', 'catalog', { items });
+    await documentsChanged(); // a file name can hold the name of a new service
     activity.record(req.user, 'settings', `Changed the list of services (${items.length})`, '/settings');
     res.json(items);
   });

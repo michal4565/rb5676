@@ -186,7 +186,10 @@ A saved runbook holds a copy of its steps, so a later change to a document does 
 | Add a kind of document, or change how steps are placed | `skills/change-the-steps.md` |
 | Change a screen | `skills/change-a-screen.md` |
 | Move the app to another computer | `skills/move-the-app.md` |
-| Word files, sign-in | `docs/WORD-DOCUMENTS.md`, `docs/LDAP-LOGIN.md` |
+| Rules for services and Word files | `docs/HOW-TO-UPDATE.md` |
+| Sign-in | `docs/LDAP-LOGIN.md` |
+
+`docs/HOW-TO-UPDATE.md` is the one guide for users, and the app shows it under **How to update**. When a rule or a button for services or documents changes, change that guide in the same commit, and add a line under "What is new".
 
 /Dockerfile
 FROM node:24-alpine AS build
@@ -236,7 +239,7 @@ To try it with made-up data and no settings: `npm run build`, then `npm run demo
 ## First-time setup
 
 1. **Sign-in**: fill in the LDAP lines in `.env`. See [docs/LDAP-LOGIN.md](docs/LDAP-LOGIN.md).
-2. **Procedures**: upload your Word files. See [docs/WORD-DOCUMENTS.md](docs/WORD-DOCUMENTS.md).
+2. **Procedures**: upload your Word files, any number of them, for all services or for one. All rules are in [docs/HOW-TO-UPDATE.md](docs/HOW-TO-UPDATE.md), which the app shows under **How to update**.
 3. **Settings**: enter the namespace and the missing service details.
 4. **Deployment history**: add the build that runs in PROD today for each service. Without it, a runbook cannot name the build to roll back to.
 5. **Jira and Confluence**: add the addresses and tokens to `.env`, restart, then choose **Test the connections** under Settings.
@@ -443,6 +446,151 @@ services:
     ports: ['127.0.0.1:4600:4600']
 volumes: { db: {}, data: {} }
 
+/docs/HOW-TO-UPDATE.md
+# How to update services and procedures
+
+This is the one guide for keeping the runbooks up to date. You can read it in the app too: choose **How to update** in the top menu. Everything here is done in the browser. No code is changed, and there is no limit on the number of services or documents.
+
+## The five rules
+
+1. **The file name decides.** It says what a document is for, and for which service.
+2. **No service in the name means all services.** `Service-Deployment.docx` is for everybody. `CIMS-Deployment.docx` is only for the CIMS Service.
+3. **A service's own document goes first.** It is used in place of the general one. All other services keep the general one.
+4. **The word Special adds steps.** `CIMS-Special-Steps.docx` keeps the general steps and puts the special ones after them.
+5. **No passwords or tokens**, not in the text and not in screenshots. Write the name of the variable only.
+
+## I want to...
+
+| What you want | What you do |
+|---|---|
+| Add a service | **Settings**, **Add a service**, fill in the names, **Save service** |
+| Rename or change a service | **Settings**, choose the service, change it, **Save service** |
+| Remove a service | **Settings**, choose the service, **Remove** |
+| Add a document | **Procedures**, drop the Word file on the page |
+| Change a document | **Procedures**, upload the file again with the same name, or choose **Replace** in its row |
+| Remove a document | **Procedures**, **Stop using** in its row |
+| Give a service its own steps | Put its name in the file name and upload the file |
+| Write steps without Word | **Procedures**, **Write the steps**, and choose the service |
+| Correct what a document is for | **Procedures**, change the lists in its row |
+
+You need the level Administrator to change services. If you cannot see a button, ask an administrator.
+
+## Name your files
+
+Put the service first, then what the document is for. Capital letters, spaces, dashes and version numbers do not matter.
+
+| File name | Used for | Which services |
+|---|---|---|
+| `Pre-Deployment.docx` | Pre-deployment | All services |
+| `Service-Deployment.docx` | Service deployment | All services |
+| `Service-Config-Changes.docx` | Service config changes | All services |
+| `Update-hcv-secrets.docx` | Vault secrets | All services |
+| `Config-Update.docx` | Config and secret commands (RHDH and services) | All services |
+| `Database-Changes.docx` | Database changes | All services |
+| `Post-Deployment.docx` | Post-deployment | All services |
+| `Rollback.docx` | Rollback | All services |
+| `deploy-rhdh-uat-prod-cob.docx` | RHDH deployment | RHDH |
+| `CIMS-Deployment.docx` | Service deployment | CIMS Service |
+| `CIMS.docx` | Service deployment | CIMS Service |
+| `CIMS-Special-Steps.docx` | Service deployment | CIMS Service |
+| `OneApproval-Config.docx` | Service config changes | OneApproval Service |
+| `OneApproval-Vault-Secrets.docx` | Vault secrets | OneApproval Service |
+| `Workspace-Manager-Rollback.docx` | Rollback | Workspace Manager |
+
+- The name of the service is the one under **Settings**. The Lightspeed name and the deployment name work too.
+- One file can be for two services: `CIMS-and-ETL-Deployment.docx`.
+- If the name is not clear, the upload result says so. Choose the right service in the row of the document. Your choice then goes before the file name.
+
+## Which document is used
+
+| Part of the runbook | When a service has its own document |
+|---|---|
+| Deployment, configuration, Vault | Its own document is used **in place of** the general one |
+| The same, with **Special** in the file name | General steps first, **then** the special ones |
+| Checks before and after, database, rollback | General steps first, **then** those of the service |
+
+The steps of a service only appear when that service is in the release.
+
+## Services: add, change, remove
+
+**Add.** Fill in at least the name. The other fields fill in the commands in the steps, so a runbook shows the real deployment name and repository. A document that was waiting for this service is used at once.
+
+**Change.** Commands in the runbooks use the new values. If you rename a service, check that the file names still contain its name, or choose the service in the row of the document.
+
+**Remove.** The service is no longer offered for a new release. Its own documents are kept but not used, and the Procedures page says so in red. They are never used for another service by mistake.
+
+## Documents: add, change, remove
+
+**Add.** Open **Procedures** and drop up to 20 Word files at once. Read the result: it shows for each file what it is used for, for which service, and how many steps and pictures were found. Click a document name to see its steps.
+
+**Change.** Upload the file again with the same name. It becomes the next version, and the older one stays in the list of versions. For a file with another name, choose **Replace** in the row.
+
+**Remove.** Choose **Stop using**. A service without its own document goes back to the general one. If there is no general one either, the runbook shows in red which steps are missing.
+
+**The documents folder.** Files in the `documents` folder of the app are followed by themselves. Save a file there and the app reads it within a few seconds. Take a file out and it is no longer used. A file you uploaded from another folder is a copy: after a change, upload it again.
+
+## Write steps without Word
+
+Choose **Write the steps** on the Procedures page, or **Write the steps here** in the questions of a release. Say which service the steps are for, then type what to do. The other boxes are optional. The microphone types what you say.
+
+The steps are kept as a normal Word file in the `documents` folder. Later, choose **Change the steps** in the app or open the file in Word.
+
+A step for one release only does not belong here. Use **Add a step** inside that runbook.
+
+## What happens to runbooks you already have
+
+| Runbook | What happens after an update |
+|---|---|
+| Preparing | Takes over the new steps by itself |
+| Deploying, or waiting for updates | Shows **Newer procedures are available** and changes only when you choose **Use the new text** |
+| Closed | Stays as it was |
+
+Finished steps stay finished.
+
+## Fix a problem
+
+Under the table, **Problems in your documents** lists what is wrong and how to fix it. "Must fix" can break something in PROD. "Check" is advice.
+
+1. Open the Word file, make the change and save it.
+2. Next to the problem, choose **Upload the fixed file**.
+3. A fixed problem leaves the list, and a green box names it.
+
+## Write steps so the app finds them
+
+Best:
+
+```
+STEP SVC-CFG-05 — Update the values file
+  • Where: the service repository
+  • Do: add the variable to every environment file
+  • Expected: four files changed
+  • If not: stop and ask the developer
+  • Evidence: screenshot of the pull request
+```
+
+Also fine: lines that start with `[1]`, `[2]`, `[3]`. If a file has neither, every heading becomes one step.
+
+- In a deployment document, the steps before the first title with "PROD" go before the change window.
+- `CHG tag: post-check` puts a config step after the deployment.
+- "after success only" in a title puts a step at the very end.
+- These names are filled in for each release: `<NAMESPACE>` `<CHG_NUMBER>` `<RFP_ID>` `<RELEASE_BRANCH>` `<SERVICE_NAME>` `<SERVICE_REPO>` `<DEPLOYMENT_NAME>` `<CONFIGMAP_NAME>` `<VAULT_PATH>` `<BUILD_NUMBER>` `<PREVIOUS_BUILD>` `<DEPLOYER>` `<SECONDARY_DEPLOYER>`
+
+An old `.doc` file has to be saved as `.docx` in Word first.
+
+## Screenshots
+
+Pictures stay next to their step, in the runbook and in the files you download. PNG and JPG work. If a picture could not be shown, copy it in Word, use Paste Special and choose PNG.
+
+Text inside a picture cannot be read, so write a command as text too. The app removes passwords and tokens from text, but not from pictures: check them before you upload.
+
+## What is new
+
+**December 2026**
+- A document can be for one service. The file name says which one.
+- The word Special in a file name adds steps after the general ones.
+- A file that is taken out of the `documents` folder is no longer used.
+- This guide can be read inside the app.
+
 /docs/LDAP-LOGIN.md
 # Sign-in with the company directory (LDAP)
 
@@ -501,99 +649,12 @@ The server window shows a line for each failed sign-in, with the reason.
 | The directory search failed | Wrong `RUNBOOK_LDAP_BASE_DN` |
 | Too many wrong passwords | Five wrong passwords. Wait 10 minutes |
 
-/docs/WORD-DOCUMENTS.md
-# Your Word documents
-
-The runbook is built from your own Word files. You do not convert anything.
-
-## Upload them
-
-1. Open the app and choose **Procedures** in the top menu.
-2. Drag all your `.docx` files onto **Drop your Word files here**, or click **Choose Word files** and select them all.
-3. Read the result. It shows, for each file, what it is used for and how many steps and pictures were found.
-4. Look at the table. If **Used for** is wrong, choose the right one from the list.
-5. Click a document name to see the steps that were found.
-
-A file with the same name becomes the next version. To use a file with a new name, click **Replace** in its row.
-
-## No Word file? Write the steps in the app
-
-Choose **Write the steps** on the Procedures page, or **Write the steps here** in the questions of a release. For each step, type what to do. Where, what you should see, and what to do if it goes wrong are optional. The microphone types what you say.
-
-The steps are saved as a normal Word file in the `documents` folder, for example `Database changes - written in the app.docx`. Later you can choose **Change the steps** in the app, or open the file in Word. Never type a password or a token.
-
-A step that is needed for one release only does not belong here: use **Add a step** inside that runbook.
-
-## Fix a problem
-
-Under the table, **Problems in your documents** lists what is wrong and how to fix it. "Must fix" can break something in PROD. "Check" is advice.
-
-1. Open the Word file, make the change and save it.
-2. Next to the problem, choose **Upload the fixed file**.
-3. The check runs by itself. A fixed problem leaves the list, and a green box names it.
-
-## Change a document: text and pictures
-
-**Automatic:** keep your Word files in the `documents` folder of the app (or the folder in `RUNBOOK_DOCS_DIR`). Open a file there, change the text, add or remove pictures, and save. The app reads it again within a few seconds.
-
-**By hand:** upload the changed file on the Procedures page. A file that was uploaded from another folder is a copy, so changing the original alone changes nothing here.
-
-What happens to your runbooks:
-
-- **Preparing:** the runbook takes over the new text and pictures by itself.
-- **Deploying or waiting for updates:** it shows **Newer procedures are available**, and changes only when you choose **Use the new text**. The steps never change in the middle of a deployment.
-- **Closed:** it stays as it was.
-
-Finished steps stay finished.
-
-## File names that are recognized
-
-| File | Used for |
-|---|---|
-| Pre-Deployment.docx | Pre-deployment |
-| deploy-rhdh-uat-prod-cob.docx | RHDH deployment |
-| Service-Deployment.docx | Service deployment |
-| Post-Deployment.docx | Post-deployment |
-| Service-Config-Changes.docx | Service config changes |
-| Update-hcv-secrets.docx | Vault secrets |
-| Config-Update.docx | Config and secret commands |
-| a name with "rollback" or "backout" | Rollback |
-| a name with "database" | Database changes |
-
-Until you upload your own, a built-in example is used, and the runbook says so.
-
-## Screenshots
-
-Pictures inside the document stay next to their step, in the runbook and in the Word, PDF and HTML files you can save from it. PNG and JPG work. If the page says a picture could not be shown, open the document in Word, copy the picture, use Paste Special and choose PNG.
-
-Text inside a screenshot cannot be read. If a command is only in a picture, also write it as text. Check screenshots for passwords and tokens before you upload: the app removes them from text, but not from pictures.
-
-## Write steps so they are found
-
-Best:
-
-```
-STEP SVC-CFG-05 — Update the values file
-  • Where: the service repository
-  • Do: add the variable to every environment file
-  • Expected: four files changed
-  • If not: stop and ask the developer
-  • Evidence: screenshot of the pull request
-```
-
-Also fine: lines that start with `[1]`, `[2]`, `[3]`. If a file has neither, every heading becomes one step.
-
-- In a deployment document, the steps before the first title with "PROD" go before the change window.
-- `CHG tag: post-check` puts a config step after the deployment.
-- "after success only" in a title puts a step at the very end.
-- These names are filled in for each release: `<NAMESPACE>` `<CHG_NUMBER>` `<RFP_ID>` `<RELEASE_BRANCH>` `<SERVICE_NAME>` `<SERVICE_REPO>` `<DEPLOYMENT_NAME>` `<CONFIGMAP_NAME>` `<VAULT_PATH>` `<BUILD_NUMBER>` `<PREVIOUS_BUILD>` `<DEPLOYER>` `<SECONDARY_DEPLOYER>`
-
-An old `.doc` file has to be saved as `.docx` in Word first.
-
 /documents/README.md
 Keep your Word documents (.docx) in this folder. The app reads them when it starts, and again a few seconds after you save a change in Word.
 
-You can also upload them on the Procedures page in the app. See docs/WORD-DOCUMENTS.md.
+You can also upload them on the Procedures page in the app. A file you take out of this folder is no longer used.
+
+The file name says what a document is for, and for which service. See docs/HOW-TO-UPDATE.md, or **How to update** in the app.
 
 /package-lock.json
 {
@@ -3757,6 +3818,7 @@ export function addUsageRoutes(api, { activity, people }) {
 import path from 'node:path';
 import express from 'express';
 import { ROOT } from './config.js';
+import { docsInUse } from './documents/scope.js';
 import { DEFAULT_CATALOG, DEFAULT_SETTINGS } from './catalog.js';
 import { watchDocumentsFolder } from './documents/folder.js';
 import { refreshPrepared } from './runbook/refresh.js';
@@ -3806,6 +3868,8 @@ export async function createApp({ store, config }) {
     settings: () => ({ ...DEFAULT_SETTINGS, ...store.get('app', 'settings') }),
     catalog: () => store.get('app', 'catalog')?.items || DEFAULT_CATALOG,
   };
+  /** The procedures in use, with the services each one is for. */
+  shared.docs = () => docsInUse(store.list('documents'), shared.catalog());
   shared.view = new RunbookView(shared);
   // After a document changed. The runbooks that are still being prepared then follow.
   shared.documentsChanged = () => refreshPrepared(shared);
@@ -4556,6 +4620,30 @@ export function matchName(catalog, raw) {
   );
 }
 
+// The whole platform has these names too, so on their own they do not mean one service.
+const PLATFORM = ['orion', 'openshift'];
+/** Takes the names of services out of a file name. The longest name wins. Returns the services and what is left. */
+export function takeServices(catalog, text) {
+  const phrases = catalog
+    .flatMap((e) =>
+      names(e)
+        .flatMap((x) => [bare(x), PLATFORM.includes(core(x)) ? '' : core(x)])
+        .map((phrase) => ({ e, phrase })),
+    )
+    .filter(({ phrase }) => phrase.replace(/ /g, '').length > 2)
+    .sort((a, b) => b.phrase.length - a.phrase.length);
+  const found = new Set();
+  let rest = ` ${bare(text)} `;
+  for (const { e, phrase } of phrases) {
+    // "OneApproval" is also found when it is written as "One Approval".
+    const written = new RegExp(`(?<= )${[...phrase.replace(/ /g, '')].join(' ?')}(?= )`, 'g');
+    const next = rest.replace(written, '');
+    if (next !== rest) found.add(e);
+    rest = next.replace(/ {2,}/g, ' ');
+  }
+  return { found: [...found], rest: rest.trim() };
+}
+
 /** Finds services named inside free text. */
 export function matchText(catalog, text) {
   const t = ` ${bare(text)} `;
@@ -4696,14 +4784,24 @@ import { ROLES } from './roles.js';
 export function checkDocs(docs) {
   const out = [];
   const spaces = new Map();
-  for (const role of Object.keys(ROLES).filter((r) => r !== 'reference')) {
-    const same = docs.filter((d) => d.role === role);
+  for (const d of docs.filter((x) => x.unknown))
+    out.push({
+      level: 'warn',
+      docs: [d],
+      text: `${d.name} seems to be for a service called "${d.unknown}", which is not in your list of services. It is not used.`,
+      fix: 'Add that service under Settings, or choose above which service the document is for.',
+    });
+  // Several documents are fine when each one is for another service, or only adds steps.
+  const inPlace = docs.filter((d) => d.role !== 'reference' && !d.adds && !d.unknown);
+  const groups = Map.groupBy(inPlace, (d) => `${d.role} ${[...(d.services || [])].sort()}`);
+  for (const same of groups.values()) {
+    const { role } = same[0];
     if (same.length > 1)
       out.push({
         level: 'warn',
         docs: same,
         text: `Two or more documents are used for "${ROLES[role]}". The runbook will show the steps of all of them.`,
-        fix: 'Keep one. Choose Stop using for the other one, or change what it is used for.',
+        fix: 'Keep one, or put the name of the service in the file name when each is for another service. Choose Stop using for the other one, or change what it is used for.',
       });
   }
   for (const d of docs) {
@@ -4765,7 +4863,7 @@ export function checkDocs(docs) {
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { importDocument } from './import.js';
+import { docId, importDocument } from './import.js';
 import { ROLES } from './roles.js';
 
 const IN_USE = ['EBUSY', 'EPERM', 'EACCES']; // Word is still writing the file
@@ -4781,7 +4879,7 @@ export async function filesIn(dir) {
  * What was read is remembered, so an old file in the folder never replaces a newer one that was uploaded.
  */
 export async function loadDocumentsFolder(store, config) {
-  let changed = 0;
+  let changed = await forgetRemoved(store, config);
   for (const file of await filesIn(config.docsDir)) {
     try {
       const buffer = await fs.readFile(path.join(config.docsDir, file));
@@ -4789,7 +4887,7 @@ export async function loadDocumentsFolder(store, config) {
       const seen = store.get('app', 'documents-folder')?.files || {};
       if (seen[file] === sha) continue;
       const { doc, unchanged } = await importDocument(store, { name: file, buffer, by: 'documents folder' });
-      await store.put('app', 'documents-folder', { files: { ...seen, [file]: sha } });
+      await store.put('app', 'documents-folder', { dir: config.docsDir, files: { ...seen, [file]: sha } });
       if (unchanged) continue;
       changed++;
       console.log(`Loaded ${file} as "${ROLES[doc.role]}", ${doc.steps.length} steps.`);
@@ -4798,6 +4896,39 @@ export async function loadDocumentsFolder(store, config) {
     }
   }
   return changed;
+}
+
+/**
+ * A file that was taken out of the folder is no longer used. Its text is kept, and it is used again when the
+ * file comes back. Nothing happens when the folder itself cannot be reached, or when it is another folder.
+ */
+async function forgetRemoved(store, config) {
+  const { dir, files = {} } = store.get('app', 'documents-folder') || {};
+  if (dir !== config.docsDir) {
+    await store.put('app', 'documents-folder', { dir: config.docsDir, files });
+    return 0;
+  }
+  const isGone = async () => {
+    const there = await fs.readdir(config.docsDir).catch(() => null);
+    return there ? Object.keys(files).filter((f) => !there.includes(f)) : [];
+  };
+  if (!(await isGone()).length) return 0;
+  // Word takes a file away for a moment while it saves, so look twice.
+  await new Promise((done) => setTimeout(done, Math.min(config.docsEvery, 2000)));
+  let removed = 0;
+  const left = { ...files };
+  for (const file of await isGone()) {
+    const doc = store.get('documents', docId(file));
+    // A newer version that was uploaded in the app stays.
+    if (doc && !doc.archived && doc.sha === files[file]) {
+      await store.put('documents', doc.id, { ...doc, archived: true });
+      console.log(`${file} was taken out of the documents folder, so it is no longer used.`);
+      removed++;
+    }
+    delete left[file];
+  }
+  await store.put('app', 'documents-folder', { dir, files: left });
+  return removed;
 }
 
 /** Looks at the folder every few seconds. onChange runs after a document got a new version. */
@@ -4838,7 +4969,9 @@ export function watchDocumentsFolder(store, config, onChange) {
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { redact } from '../redact.js';
-import { ROLES, guessRole } from './roles.js';
+import { DEFAULT_CATALOG } from '../catalog.js';
+import { ROLES } from './roles.js';
+import { readName, resolveDoc } from './scope.js';
 import { toHtml } from './to-html.js';
 import { parseSteps } from './steps.js';
 
@@ -4851,11 +4984,13 @@ export const docId = (name) =>
     .replace(/^-|-$/g, '')
     .slice(0, 80) || 'document';
 
-export async function importDocument(store, { name, buffer, role, by, starter = false }) {
+/** role, services and adds are only given when a person chose them. Otherwise the file name decides. */
+export async function importDocument(store, { name, buffer, role, services, adds, by, starter = false }) {
   const id = docId(name);
   const sha = crypto.createHash('sha256').update(buffer).digest('hex');
   const old = store.get('documents', id);
   if (old && old.sha === sha && !old.archived) return { doc: old, unchanged: true };
+  const catalog = store.get('app', 'catalog')?.items || DEFAULT_CATALOG;
   let lostPictures = 0;
   const raw = await toHtml(
     name,
@@ -4880,7 +5015,10 @@ export async function importDocument(store, { name, buffer, role, by, starter = 
     id,
     name: starter ? path.parse(name).name : path.basename(name),
     title: title || path.basename(name),
-    role: role || old?.role || guessRole(name),
+    role: role || old?.role || readName(name, catalog).role,
+    autoRole: !role && (old ? !!old.autoRole : true),
+    services: services ?? old?.services,
+    adds: adds ?? old?.adds,
     version: (old?.version || 0) + 1,
     sha,
     uploadedAt: new Date().toISOString(),
@@ -4897,10 +5035,11 @@ export async function importDocument(store, { name, buffer, role, by, starter = 
   if (!ROLES[doc.role]) throw Object.assign(new Error('Unknown document type'), { status: 400 });
   if (old) await store.put('document-versions', `${id}.v${old.version}`, old);
   await store.put('documents', id, doc);
-  if (!starter && doc.role !== 'reference') {
-    // A real document replaces the starter of the same type.
+  const { role: usedFor, services: only, unknown } = resolveDoc(doc, catalog);
+  if (!starter && usedFor !== 'reference' && !only.length && !unknown) {
+    // A real document for all services replaces the starter of the same type.
     for (const d of store.list('documents'))
-      if (d.starter && d.role === doc.role && d.id !== id) await store.put('documents', d.id, { ...d, archived: true });
+      if (d.starter && d.role === usedFor && d.id !== id) await store.put('documents', d.id, { ...d, archived: true });
   }
   return { doc, unchanged: false };
 }
@@ -4929,14 +5068,136 @@ export function guessRole(name) {
   if (/roll ?back|back ?out/.test(n)) return 'rollback';
   if (/\b(db|database|schema)\b/.test(n)) return 'database';
   if (/hcv|vault|secret/.test(n)) return 'vault-secrets';
-  if (/service.*config/.test(n)) return 'service-config';
+  if (/\bservices?\b.*config/.test(n)) return 'service-config';
   if (/configmap|rhdh.*config/.test(n)) return 'rhdh-config';
   if (/config/.test(n)) return 'config-update';
   if (/\bpre\b/.test(n)) return 'pre-deployment';
   if (/\bpost\b/.test(n)) return 'post-deployment';
   if (/rhdh/.test(n)) return 'rhdh-deployment';
-  if (/service.*deploy/.test(n)) return 'service-deployment';
+  if (/\bservices?\b.*deploy/.test(n)) return 'service-deployment';
   return 'reference';
+}
+
+/server/documents/scope.js
+// Which services a document is for. The file name says it: "CIMS-Deployment.docx" is only for the CIMS Service,
+// "Service-Deployment.docx" is for every service. It is worked out again each time from the list of services,
+// so adding, renaming or removing a service needs no change to the documents. A person can always choose otherwise.
+import { fail, list } from '../helpers.js';
+import { takeServices } from '../catalog.js';
+import { guessRole } from './roles.js';
+
+// Words that say nothing about a service. Any other word before "service" is taken as the name of one.
+const COMMON = new Set(
+  (
+    'a all and any app application backend change changes cob config configmap configuration deploy deploying ' +
+    'deployment deployments dev each every final for guide harness hcv how in instruction instructions its k8s ' +
+    'kubernetes micro my new note notes ocp of old only openshift or orion our plan post pre procedure procedures prod ' +
+    'production release restart rhdh rollback runbook secret secrets service special extra additional step steps team ' +
+    'the this to uat update updates updating vault version with your draft copy doc document documentation'
+  ).split(' '),
+);
+const isCommon = (word) => word.length < 3 || COMMON.has(word) || /^v?\d+$/.test(word);
+const DEPLOY = /\b(deploy\w*|release|install\w*|upgrade|roll ?out)\b/;
+
+/** "OneApprovalDeployment_v2.docx" -> "One Approval Deployment v2" */
+const words = (name) =>
+  name
+    .replace(/\.[a-z]+$/i, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .replace(/service now/gi, 'servicenow')
+    .replace(/config map/gi, 'configmap')
+    .replace(/open shift/gi, 'openshift');
+
+/** What a file name tells: { role, services: [ids], unknown: 'billing' or '', adds } */
+export function readName(name, catalog) {
+  const text = words(name);
+  const adds = /\b(special|extra|additional)\b/i.test(text);
+  const { found, rest } = takeServices(catalog, text);
+  const left = rest.split(' ').filter(Boolean);
+  const isAboutBoth = found.some((s) => s.kind === 'rhdh') && (found.length > 1 || left.includes('service'));
+
+  if (!found.length || isAboutBoth) {
+    let role = guessRole(name);
+    const at = left.indexOf('service');
+    let unknown = /^service-/.test(role) && at > 0 && !isCommon(left[at - 1]) ? left[at - 1] : '';
+    if (role === 'reference' && !isAboutBoth && DEPLOY.test(rest)) {
+      unknown = left.find((w) => !isCommon(w)) || '';
+      if (unknown) role = 'service-deployment';
+    }
+    return { role, services: [], unknown, adds };
+  }
+
+  const kind = found[0].kind === 'rhdh' ? 'rhdh' : 'service';
+  const guess = guessRole(rest);
+  const isConfig = /\bconfig/.test(rest);
+  let role = guess;
+  if (isConfig && guess === 'vault-secrets') role = kind === 'rhdh' ? 'config-update' : 'service-config';
+  else if (isConfig && /config/.test(guess)) role = `${kind}-config`;
+  else if (/^(reference|.*-deployment)$/.test(guess) && !/^(pre|post)-/.test(guess))
+    // Only the name of the service, such as "OneApproval.docx", also means: how to deploy it.
+    role = DEPLOY.test(rest) || left.every(isCommon) ? `${kind}-deployment` : 'reference';
+  return { role, services: found.map((s) => s.id), unknown: '', adds };
+}
+
+/** The document with what it is used for today. What a person chose goes before what the name says. */
+export function resolveDoc(doc, catalog) {
+  if (doc.starter) return { ...doc, services: [], unknown: '', adds: false };
+  const read = readName(doc.name, catalog);
+  const role = doc.autoRole ? read.role : doc.role;
+  const isChosen = Array.isArray(doc.services);
+  const chosen = isChosen ? doc.services.filter((id) => catalog.some((s) => s.id === id)) : [];
+  // The chosen service was removed from the list. The document must not become one for all services.
+  const removed = isChosen && doc.services.length && !chosen.length ? doc.services[0] : '';
+  return {
+    ...doc,
+    role,
+    services: /^(rhdh-|reference)/.test(role) ? [] : isChosen ? chosen : read.services,
+    unknown: /^(rhdh-|reference)/.test(role) ? '' : isChosen ? removed : read.unknown,
+    adds: doc.adds ?? read.adds,
+  };
+}
+
+const isGeneral = (d) => !d.services?.length && !d.unknown;
+
+/** The documents in use. A built-in example steps back when there is a real document for all services. */
+export function docsInUse(all, catalog) {
+  const docs = all.filter((d) => !d.archived).map((d) => resolveDoc(d, catalog));
+  const own = new Set(docs.filter((d) => !d.starter && isGeneral(d)).map((d) => d.role));
+  return docs.filter((d) => !d.starter || !own.has(d.role));
+}
+
+/**
+ * Finds the documents for a piece of work.
+ * forTarget: a document of the service itself is used in place of the general one, or after it when it only adds steps.
+ * forRelease: checks and rollback are done once, so the general steps come first, then those of each deployed service.
+ */
+export function chooser(docs) {
+  const using = (role) => docs.filter((d) => d.role === role && !d.archived && !d.unknown);
+  const isFor = (d, target) => !!d.services?.includes(target.id);
+  return {
+    forTarget(role, target) {
+      const own = using(role).filter((d) => isFor(d, target));
+      const inPlace = own.filter((d) => !d.adds);
+      return [...(inPlace.length ? inPlace : using(role).filter(isGeneral)), ...own.filter((d) => d.adds)];
+    },
+    forRelease: (role, targets) =>
+      using(role)
+        .filter((d) => isGeneral(d) || targets.some((t) => isFor(d, t)))
+        .sort((a, b) => isGeneral(b) - isGeneral(a)),
+    /** False when a service of this release has no steps, neither general nor its own. */
+    covers: (role, targets) =>
+      using(role).some(isGeneral) ||
+      (targets.length > 0 && targets.every((t) => using(role).some((d) => isFor(d, t)))),
+  };
+}
+
+/** A list of services sent by the browser. An empty list means: all services. */
+export function cleanServices(sent, catalog) {
+  const ids = [...new Set(list(sent).map(String))];
+  if (ids.some((id) => !catalog.some((c) => c.id === id))) fail(400, 'Choose a service from the list.');
+  return ids;
 }
 
 /server/documents/steps.js
@@ -5244,11 +5505,14 @@ function toWordFile(title, steps) {
   return Packer.toBuffer(new Document({ creator: 'Orion Runbook', title, sections: [{ children }] }));
 }
 
-export async function writeProcedure(store, config, { role, steps: sent, by }) {
+/** old is the document whose steps are changed. For new steps, services is a list of the catalog, or empty for all. */
+export async function writeProcedure(store, config, { role, steps: sent, by, services = [], old }) {
   const steps = cleanSteps(sent);
-  const name = `${ROLES[role]} - written in the app.docx`;
-  const buffer = await toWordFile(ROLES[role], steps);
-  const { doc } = await importDocument(store, { name, buffer, role, by });
+  const title = [...services.map((s) => s.name), ROLES[role]].join(' - ');
+  const name = old?.name || `${title.replace(/[\\/:*?"<>|]/g, ' ')} - written in the app.docx`;
+  const buffer = await toWordFile(old?.title || title, steps);
+  const chosen = old ? {} : { role, services: services.map((s) => s.id) };
+  const { doc } = await importDocument(store, { name, buffer, by, ...chosen });
   await fs.mkdir(config.docsDir, { recursive: true });
   await fs.writeFile(path.join(config.docsDir, name), buffer);
   // Kept, so the steps can be changed in the app too. A change made in Word takes over from this.
@@ -5641,8 +5905,9 @@ export function addDashboardRoutes(api, { store, view }) {
 import multer from 'multer';
 import { fail, now, oneOf } from '../helpers.js';
 import { checkDocs } from '../documents/checks.js';
-import { importDocument } from '../documents/import.js';
+import { docId, importDocument } from '../documents/import.js';
 import { ROLES } from '../documents/roles.js';
+import { cleanServices, resolveDoc } from '../documents/scope.js';
 import { loadDocumentsFolder } from '../documents/folder.js';
 import { writeProcedure } from '../documents/write.js';
 import { who } from '../auth/routes.js';
@@ -5650,20 +5915,31 @@ import { who } from '../auth/routes.js';
 const MB = 1024 * 1024;
 
 /** The document without its text, for lists. */
-const brief = ({ html, steps, notes, ...d }) => ({
+const withoutText = ({ html, steps, notes, ...d }) => ({
   ...d,
   stepCount: steps.length,
   tbd: steps.filter((s) => s.tbd).length,
   pictures: (html.match(/<img /g) || []).length,
 });
 
-export function addDocumentRoutes(api, { store, config, activity, documentsChanged }) {
+export function addDocumentRoutes(api, { store, config, catalog, docs, activity, documentsChanged }) {
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 40 * MB, files: 20 } });
 
-  const overview = () => {
-    const docs = store.list('documents').filter((d) => !d.archived);
-    return { documents: docs.map(brief), problems: checkDocs(docs.filter((d) => !d.starter)), checkedAt: now() };
+  const nameOf = (id) => catalog().find((c) => c.id === id)?.name || id;
+  const withNames = (d) => ({ ...d, serviceNames: d.services.map(nameOf) });
+  const resolved = (doc) => withNames(resolveDoc(doc, catalog()));
+  const brief = (doc) => withoutText(resolved(doc));
+  /** A new file that takes the place of a document for one service is for that service too, whatever its name is. */
+  const keepScope = (replaced, name) => {
+    const { services = [], adds } = replaced && replaced.id !== docId(name) ? resolved(replaced) : {};
+    return services.length ? { services, adds } : {};
   };
+
+  const overview = () => ({
+    documents: docs().map((d) => withoutText(withNames(d))), // docs() has worked out the services already
+    problems: checkDocs(docs().filter((d) => !d.starter)),
+    checkedAt: now(),
+  });
   api.get('/documents', (req, res) => res.json(overview()));
 
   /** The button "Check again". It also reads files that were changed in the documents folder. */
@@ -5681,7 +5957,7 @@ export function addDocumentRoutes(api, { store, config, activity, documentsChang
       .filter((d) => d.id === doc.id)
       .map(brief)
       .sort((a, b) => b.version - a.version);
-    res.json({ ...doc, versions });
+    res.json({ ...resolved(doc), versions });
   });
 
   api.post('/documents', upload.array('files', 20), async (req, res) => {
@@ -5700,6 +5976,8 @@ export function addDocumentRoutes(api, { store, config, activity, documentsChang
           name,
           buffer: file.buffer,
           role: role || replaced?.role,
+          // The new file is for the same service, also when its name does not say so.
+          ...keepScope(replaced, name),
           by,
         });
         if (replaced && replaced.id !== doc.id)
@@ -5725,7 +6003,9 @@ export function addDocumentRoutes(api, { store, config, activity, documentsChang
   api.post('/documents/written', async (req, res) => {
     const by = who(req);
     const role = oneOf(req.body.role, Object.keys(ROLES), 'document type');
-    const doc = await writeProcedure(store, config, { role, steps: req.body.steps, by });
+    const old = req.body.id && (store.get('documents', req.body.id) || fail(404, 'Document not found'));
+    const services = cleanServices(req.body.services, catalog()).map((id) => catalog().find((c) => c.id === id));
+    const doc = await writeProcedure(store, config, { role, steps: req.body.steps, by, services, old });
     activity.record(req.user, 'procedure', `Wrote the steps for ${ROLES[role]}`, `/documents/${doc.id}`);
     await documentsChanged();
     res.json(brief(doc));
@@ -5735,10 +6015,18 @@ export function addDocumentRoutes(api, { store, config, activity, documentsChang
     who(req);
     const { archived } = req.body;
     const doc = await store.update('documents', req.params.id, (d) => {
-      if (req.body.role) d.role = oneOf(req.body.role, Object.keys(ROLES), 'document type');
+      if (req.body.role) {
+        d.role = oneOf(req.body.role, Object.keys(ROLES), 'document type');
+        d.autoRole = false;
+      }
+      if ('services' in req.body) d.services = cleanServices(req.body.services, catalog());
+      if ('adds' in req.body) d.adds = !!req.body.adds;
       if ('archived' in req.body) d.archived = !!req.body.archived;
     });
-    const what = archived ? `Stopped using ${doc.name}` : `${doc.name} is now used for ${ROLES[doc.role]}`;
+    const now = resolved(doc);
+    const what = archived
+      ? `Stopped using ${doc.name}`
+      : `${doc.name} is now used for ${ROLES[now.role]}, ${now.serviceNames.join(' and ') || 'all services'}`;
     activity.record(req.user, 'procedure', what, `/documents/${doc.id}`);
     await documentsChanged();
     res.json(brief(doc));
@@ -6001,7 +6289,7 @@ function pictureType(buffer) {
   return fail(400, 'Add a PNG or JPG picture.');
 }
 
-export function addRunbookRoutes(api, { store, config, settings, catalog, view, activity }) {
+export function addRunbookRoutes(api, { store, config, settings, catalog, docs, view, activity }) {
   const load = (id) => store.get('runbooks', id) || fail(404, 'Runbook not found');
 
   /** The newest line of the runbook's own record also goes to the Usage page. */
@@ -6034,7 +6322,7 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
   api.post('/runbooks/check', (req, res) => {
     const { targets, database } = req.body || {};
     const release = cleanRelease({ title: 'Check', targets, database }, catalog());
-    res.json(neededProcedures(release, store.list('documents')));
+    res.json(neededProcedures(release, docs()));
   });
 
   let creating = Promise.resolve(); // one at a time, so two runbooks never get the same number
@@ -6057,7 +6345,7 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
         createdBy: by,
         updatedAt: now(),
         release,
-        ...generate({ draft: release, docs: store.list('documents'), catalog: catalog() }),
+        ...generate({ draft: release, docs: docs(), catalog: catalog() }),
         matrix: matrixFor(release.targets),
         signoffs: settings().signoffs.map((role) => ({ role, status: 'pending', name: '', at: '', comment: '' })),
         updates: [],
@@ -6089,7 +6377,7 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
         if (removed && Object.values(rb.matrix[t.id] || {}).some((d) => d.status !== 'none'))
           fail(409, `${t.name} already has a deployment recorded, so it cannot be removed.`);
       }
-      rebuild(rb, release, { store, catalog });
+      rebuild(rb, release, { docs, catalog });
       rb.matrix = matrixFor(release.targets, rb.matrix);
       log(rb, by, 'Updated the release details and rebuilt the steps from the current documents');
     }),
@@ -6350,7 +6638,7 @@ import { confluenceAccount } from '../sources/confluence.js';
 
 const clean = (value, max) => redact(str(value, max)).text;
 
-export function addSettingsRoutes(api, { store, config, settings, catalog, activity }) {
+export function addSettingsRoutes(api, { store, config, settings, catalog, activity, documentsChanged }) {
   api.get('/status', (req, res) =>
     res.json({
       storage: store.status(),
@@ -6423,6 +6711,7 @@ export function addSettingsRoutes(api, { store, config, settings, catalog, activ
     });
     if (new Set(items.map((i) => i.id)).size !== items.length) fail(400, 'Two services have the same name.');
     await store.put('app', 'catalog', { items });
+    await documentsChanged(); // a file name can hold the name of a new service
     activity.record(req.user, 'settings', `Changed the list of services (${items.length})`, '/settings');
     res.json(items);
   });
@@ -7557,6 +7846,7 @@ export function gapsOf(rb, { settings, catalog, last }) {
 //   Only if needed        rollback
 import crypto from 'node:crypto';
 import { esc } from '../html.js';
+import { chooser } from '../documents/scope.js';
 import { settingsDocs, topicName, topicRole, topicsOf } from './needs.js';
 
 // Words in the title of a step that decide where the step goes.
@@ -7576,6 +7866,14 @@ export const VAR_TYPES = {
 
 /** The steps of some documents as [{ d: document, s: step }]. */
 const pick = (docs, wanted = () => true) => docs.flatMap((d) => d.steps.filter(wanted).map((s) => ({ d, s })));
+
+/** Steps for work that is done once in a release. Steps of one service carry its name. */
+const pickForRelease = (phaseId, docs, targets) =>
+  docs.flatMap((d) => {
+    const mine = targets.filter((t) => d.services?.includes(t.id));
+    const targetId = mine.length === 1 ? { targetId: mine[0].id } : {};
+    return d.steps.map((s) => ({ d, s, step: { ...toStep(phaseId, { d, s }), ...targetId } }));
+  });
 
 /** The general parts of a document (rules, warnings), shown above the steps. */
 const notesOf = (docs) =>
@@ -7664,25 +7962,26 @@ const validationSteps = (draft) =>
   }));
 
 export function generate({ draft, docs, catalog, previous }) {
-  const using = (role) => docs.filter((d) => d.role === role && !d.archived);
+  const { targets } = draft;
+  const choose = chooser(docs);
   const isManual = (target) => !!catalog.find((c) => c.id === target.id)?.manual;
 
-  const checks = preDeployment(using);
-  const settings = draft.targets.map((target) => settingsAndSecrets(target, using)).filter(Boolean);
-  const deployments = draft.targets.map((target) => deployment(target, using, isManual(target)));
+  const checks = preDeployment(choose, targets);
+  const settings = draft.targets.map((target) => settingsAndSecrets(target, choose)).filter(Boolean);
+  const deployments = draft.targets.map((target) => deployment(target, choose, isManual(target)));
   const oldVariables = settings.flatMap((x) => x.removals);
 
   const phases = [
     checks.before,
     ...settings.map((x) => x.update),
-    draft.database?.needed && databaseChange(using),
+    draft.database?.needed && databaseChange(choose, targets),
     ...deployments.map((x) => x.uat),
     { id: 'go', title: 'Go or no-go', when: 'before', steps: checks.go },
     ...deployments.map((x) => x.prod),
     ...settings.map((x) => x.verify),
-    postDeployment(using, draft),
+    postDeployment(choose, draft),
     { id: 'close', title: 'Remove old variables, after success only', when: 'after', steps: oldVariables },
-    rollback(using),
+    rollback(choose, targets),
   ]
     .filter((p) => p && (p.steps.length || p.references?.length))
     .map((p) => ({ references: [], notes: [], ...p }));
@@ -7691,26 +7990,31 @@ export function generate({ draft, docs, catalog, previous }) {
   return { phases, documents: documentsUsed(phases) };
 }
 
-function preDeployment(using) {
-  const docs = using('pre-deployment');
-  const steps = pick(docs);
+function preDeployment(choose, targets) {
+  const docs = choose.forRelease('pre-deployment', targets);
+  const steps = pickForRelease('pre', docs, targets);
   // The "go or no-go" step, and what follows it, comes just before the window.
   const goAt = steps.findIndex((x) => GO.test(x.s.title));
-  const go = goAt > 0 ? steps.splice(goAt) : [];
+  // The checks of a single service stay with the other checks.
+  const go = goAt > 0 ? steps.splice(goAt).filter((x) => !x.step.targetId || !steps.push(x)) : [];
   return {
     before: {
       id: 'pre',
       title: 'Pre-deployment checks',
       when: 'before',
       notes: notesOf(docs),
-      steps: docs.length ? steps.map((x) => toStep('pre', x)) : [missing('pre', 'pre-deployment', 'pre-deployment')],
+      steps: [
+        ...(choose.covers('pre-deployment', targets) ? [] : [missing('pre', 'pre-deployment', 'pre-deployment')]),
+        ...steps.map((x) => x.step),
+      ],
     },
     go: go.map((x) => toStep('go', x)),
   };
 }
 
 /** The steps that change ConfigMap values and Vault secrets for one service or RHDH. */
-function settingsAndSecrets(target, using) {
+function settingsAndSecrets(target, choose) {
+  const using = (role) => choose.forTarget(role, target);
   const variables = target.variables || [];
   const secret = target.flags.secret || variables.some((v) => v.sensitive);
   const config = target.flags.config || variables.some((v) => !v.sensitive);
@@ -7731,8 +8035,12 @@ function settingsAndSecrets(target, using) {
     const half = (docs, topic) => (docs.length ? pick(docs) : pick(combined, (s) => forTarget(s) && s.topic === topic));
     main = [...(config ? half(ownDocs, 'config') : []), ...(secret ? half(vault, 'secret') : [])];
   } else {
-    main = pick(ownDocs, topicWanted);
-    if (!main.length) main = pick(combined, (s) => forTarget(s) && topicWanted(s));
+    // A Vault document of this service itself takes the place of the general steps for secrets.
+    const ownVault = secret ? vault.filter((d) => d.services?.length) : [];
+    const fits = (s) => topicWanted(s) && !(s.topic === 'secret' && ownVault.some((d) => !d.adds));
+    main = pick(ownDocs, fits);
+    if (!main.length && (config || !ownVault.length)) main = pick(combined, (s) => forTarget(s) && fits(s));
+    main.push(...pick(ownVault));
   }
 
   // The exact commands from the other documents are shown below the steps.
@@ -7781,8 +8089,8 @@ function settingsAndSecrets(target, using) {
   };
 }
 
-function databaseChange(using) {
-  const docs = using('database');
+function databaseChange(choose, targets) {
+  const docs = choose.forRelease('database', targets);
   return {
     id: 'database',
     title: 'Database changes',
@@ -7790,18 +8098,24 @@ function databaseChange(using) {
     showDatabase: true,
     notes: notesOf(docs),
     steps: docs.length
-      ? pick(docs).map((x) => toStep('database', x))
+      ? pickForRelease('database', docs, targets).map((x) => x.step)
       : [missing('database', 'database change', 'database')],
   };
 }
 
 /** Steps before the first PROD step (build, UAT) are done before the window. The rest is done in the window. */
-function deployment(target, using, manual) {
+function deployment(target, choose, manual) {
   const isRhdh = target.kind === 'rhdh';
-  const docs = using(isRhdh ? 'rhdh-deployment' : 'service-deployment');
-  const steps = pick(docs);
-  const firstProd = steps.findIndex((x) => PROD_STEP.test(x.s.title) && !UAT_STEP.test(x.s.title));
-  const early = firstProd > 0 ? steps.splice(0, firstProd) : [];
+  const docs = choose.forTarget(isRhdh ? 'rhdh-deployment' : 'service-deployment', target);
+  const isUat = (x) => UAT_STEP.test(x.s.title);
+  const early = [];
+  const steps = [];
+  for (const d of docs) {
+    const all = pick([d]);
+    const firstProd = all.findIndex((x) => PROD_STEP.test(x.s.title) && !isUat(x));
+    // A document with only a few extra steps may name no PROD step at all.
+    all.forEach((x, i) => (i < firstProd || (d.adds && firstProd < 0 && isUat(x)) ? early : steps).push(x));
+  }
   const uatId = `uat.${target.id}`;
   const prodId = `deploy.${target.id}`;
   return {
@@ -7835,11 +8149,11 @@ function deployment(target, using, manual) {
   };
 }
 
-function postDeployment(using, draft) {
-  const docs = using('post-deployment');
-  const steps = docs.length
-    ? pick(docs).map((x) => toStep('post', x))
-    : [missing('post', 'post-deployment', 'post-deployment')];
+function postDeployment(choose, draft) {
+  const { targets } = draft;
+  const docs = choose.forRelease('post-deployment', targets);
+  const steps = pickForRelease('post', docs, targets).map((x) => x.step);
+  if (!choose.covers('post-deployment', targets)) steps.unshift(missing('post', 'post-deployment', 'post-deployment'));
   return {
     id: 'post',
     title: 'Post-deployment checks',
@@ -7849,14 +8163,17 @@ function postDeployment(using, draft) {
   };
 }
 
-function rollback(using) {
-  const docs = using('rollback');
+function rollback(choose, targets) {
+  const docs = choose.forRelease('rollback', targets);
   return {
     id: 'rollback',
     title: 'Rollback',
     when: 'if-needed',
     notes: notesOf(docs),
-    steps: docs.length ? pick(docs).map((x) => toStep('rollback', x)) : [missing('rollback', 'rollback', 'rollback')],
+    steps: [
+      ...(choose.covers('rollback', targets) ? [] : [missing('rollback', 'rollback', 'rollback')]),
+      ...pickForRelease('rollback', docs, targets).map((x) => x.step),
+    ],
   };
 }
 
@@ -7901,6 +8218,19 @@ function keepProgress(phases, previous) {
     const { status, by, at, comment, proof } = old;
     Object.assign(step, { status, by, at, comment, proof });
   }
+}
+
+/** The documents that would give other steps today: changed, new, removed, or now for other services. */
+export function changedDocuments(rb, fresh) {
+  const stepsOf = ({ phases }) => {
+    const byDoc = new Map();
+    for (const { key, doc } of phases.flatMap((p) => [...p.steps, ...p.references]))
+      if (doc) byDoc.set(doc.id, { name: doc.name, keys: `${byDoc.get(doc.id)?.keys || doc.version} ${key}` });
+    return byDoc;
+  };
+  const [before, after] = [stepsOf(rb), stepsOf(fresh)];
+  const all = new Map([...before, ...after]);
+  return [...all].filter(([id]) => before.get(id)?.keys !== after.get(id)?.keys).map(([, { name }]) => name);
 }
 
 function documentsUsed(phases) {
@@ -7961,6 +8291,7 @@ export function linker(release, { jiraBase = '', tools = [] } = {}) {
 // Which procedures a release needs, and whether they are there. The release form shows this before the
 // runbook is made, so a missing Word document is noticed early.
 import { checkDocs } from '../documents/checks.js';
+import { chooser } from '../documents/scope.js';
 import { ROLES } from '../documents/roles.js';
 
 const TOPIC = {
@@ -7986,27 +8317,33 @@ export function settingsDocs(target, topic, using) {
 }
 
 /**
- * [{ id, title, role, roleLabel, targets, state, docs, problems, sameMistakeAs }]
+ * [{ id, title, role, roleLabel, targets, state, without, docs, problems, sameMistakeAs }]
  * state: 'ready' (your document), 'example' (only the built-in text) or 'missing' (no steps at all)
  */
 export function neededProcedures(release, allDocs) {
   const docs = allDocs.filter((d) => !d.archived);
-  const using = (role) => docs.filter((d) => d.role === role);
+  const choose = chooser(docs);
+  const { targets: all } = release;
   const problems = checkDocs(docs.filter((d) => !d.starter));
 
-  const need = (id, title, role, found = using(role), targets = [], isMissing = !found.length) => {
-    const used = [...new Set(found)];
+  /** lists: the documents of each target, in the same order. Work that is done once has one list and no targets. */
+  const need = (id, title, role, lists, targets = [], isMissing = lists.some((l) => !l.length)) => {
+    const used = [...new Set(lists.flat())];
     const own = used.filter((d) => !d.starter);
+    const state = isMissing ? 'missing' : lists.some((l) => l.every((d) => d.starter)) ? 'example' : 'ready';
+    const isWithout = (l) => (state === 'missing' ? !l.length : l.every((d) => d.starter));
     return {
       id,
       title,
       role,
       roleLabel: ROLES[role],
       targets: targets.map((t) => t.name),
-      state: isMissing ? 'missing' : own.length ? 'ready' : 'example',
-      docs: (own.length ? own : used).map((d) => ({
+      state,
+      without: state === 'ready' ? [] : targets.filter((t, i) => isWithout(lists[i])).map((t) => t.name),
+      docs: (state === 'ready' ? own : used).map((d) => ({
         id: d.id,
         name: d.name,
+        only: (d.services || []).map((s) => all.find((t) => t.id === s)?.name).filter(Boolean),
         starter: !!d.starter,
         written: !!d.written,
         tbd: d.steps.filter((s) => s.tbd).length,
@@ -8021,26 +8358,38 @@ export function neededProcedures(release, allDocs) {
   const settings = (id, title, topic, targets) => {
     const changed = targets.filter((t) => topicsOf(t).includes(topic));
     if (!changed.length) return null;
-    const found = changed.map((t) => settingsDocs(t, topic, using));
-    const isMissing = found.some((list) => !list.length);
-    return need(id, title, topicRole(changed[0], topic), found.flat(), changed, isMissing);
+    const lists = changed.map((t) => settingsDocs(t, topic, (role) => choose.forTarget(role, t)));
+    return need(id, title, topicRole(changed[0], topic), lists, changed);
   };
+  const once = (id, title, role) =>
+    need(id, title, role, [choose.forRelease(role, all)], [], !choose.covers(role, all));
+  const deploy = (id, title, role, targets) =>
+    targets.length &&
+    need(
+      id,
+      title,
+      role,
+      targets.map((t) => choose.forTarget(role, t)),
+      targets,
+    );
 
-  const all = [
-    need('pre', 'Checks before the deployment', 'pre-deployment'),
+  const needed = [
+    once('pre', 'Checks before the deployment', 'pre-deployment'),
     settings('vault', 'Vault secrets', 'secret', release.targets),
     settings('config.service', 'Configuration of the services', 'config', services),
     settings('config.rhdh', 'Configuration of RHDH', 'config', rhdh),
-    release.database?.needed && need('database', 'Database changes', 'database'),
-    services.length && need('services', 'Deploy the services', 'service-deployment', undefined, services),
-    rhdh.length && need('rhdh', 'Deploy RHDH', 'rhdh-deployment', undefined, rhdh),
-    need('post', 'Checks after the deployment', 'post-deployment'),
-    need('rollback', 'Rollback', 'rollback'),
+    release.database?.needed && need('database', 'Database changes', 'database', [choose.forRelease('database', all)]),
+    deploy('services', 'Deploy the services', 'service-deployment', services),
+    deploy('rhdh', 'Deploy RHDH', 'rhdh-deployment', rhdh),
+    once('post', 'Checks after the deployment', 'post-deployment'),
+    once('rollback', 'Rollback', 'rollback'),
   ].filter(Boolean);
   // One document can be used in two places. Its mistake is told in full once; the second place names the first.
   const mistakes = (n) => n.problems.filter((p) => p.level === 'stop');
-  return all.map((n, i) => {
-    const first = all.slice(0, i).find((o) => mistakes(n).length && mistakes(n).every((p) => o.problems.includes(p)));
+  return needed.map((n, i) => {
+    const first = needed
+      .slice(0, i)
+      .find((o) => mistakes(n).length && mistakes(n).every((p) => o.problems.includes(p)));
     return { ...n, sameMistakeAs: first?.title };
   });
 }
@@ -8243,7 +8592,7 @@ function updates(v) {
 
 function phaseSection(v, phase, home) {
   const r = v.release;
-  const suffix = (s) => (phase.id === 'close' ? r.targets.find((t) => t.id === s.targetId)?.name : '');
+  const suffix = (s) => (phase.targetId ? '' : r.targets.find((t) => t.id === s.targetId)?.name);
   const recordAt = home && `${home}?part=${encodeURIComponent(phase.id)}`;
   const toBlock = (s) => stepBlock(s, suffix(s), r.timeZone, recordAt);
   const blocks = [];
@@ -8478,19 +8827,12 @@ export function fillStep(s, values, finish = (html) => html) {
 /server/runbook/refresh.js
 // Keeps runbooks up to date with the Word documents.
 import { log, now } from '../helpers.js';
-import { generate } from './generate.js';
+import { changedDocuments, generate } from './generate.js';
 
 /** Builds the steps again. Steps that are still there keep their status, comment and pictures. */
-export function rebuild(rb, release, { store, catalog }) {
-  const docs = store.list('documents');
-  Object.assign(rb, generate({ draft: release, docs, catalog: catalog(), previous: rb }), { release });
+export function rebuild(rb, release, { docs, catalog }) {
+  Object.assign(rb, generate({ draft: release, docs: docs(), catalog: catalog(), previous: rb }), { release });
 }
-
-const versions = (documents) =>
-  documents
-    .map((d) => `${d.id} ${d.version}`)
-    .sort()
-    .join();
 
 /**
  * Runs after a document changed. A runbook that is still being prepared takes the new text by itself.
@@ -8498,15 +8840,15 @@ const versions = (documents) =>
  * shows "Newer procedures are available" and waits for a click.
  */
 export async function refreshPrepared(shared) {
-  const { store, catalog } = shared;
+  const { store, docs, catalog } = shared;
   for (const { id } of store.list('runbooks').filter((rb) => rb.status === 'preparing')) {
     const rb = store.get('runbooks', id);
-    const { documents } = generate({ draft: rb.release, docs: store.list('documents'), catalog: catalog() });
-    if (versions(documents) === versions(rb.documents)) continue;
+    const fresh = generate({ draft: rb.release, docs: docs(), catalog: catalog() });
+    if (!changedDocuments(rb, fresh).length) continue;
     await store.update('runbooks', id, (current) => {
       if (current.status !== 'preparing') return;
       rebuild(current, current.release, shared);
-      log(current, 'Orion Runbook', 'Took over the newest text and pictures of the Word documents');
+      log(current, 'Orion Runbook', 'Took over the changed Word documents');
       current.updatedAt = now();
     });
   }
@@ -8689,6 +9031,7 @@ export function readRfp(description) {
 import { DEPLOY_STATUS, ENVS, FINISHED, GOOD, OUTCOME, RUNBOOK_STATUS, SIGN_STATUS } from '../helpers.js';
 import { HOME_ZONE, dayIn } from '../time.js';
 import { linker } from './links.js';
+import { changedDocuments, generate } from './generate.js';
 import { gapsOf } from './gaps.js';
 import { outlineOf } from './outline.js';
 import { checkDocs } from '../documents/checks.js';
@@ -8719,8 +9062,8 @@ function addNumbers(full) {
 }
 
 export class RunbookView {
-  constructor({ store, config, settings, catalog }) {
-    Object.assign(this, { store, config, settings, catalog });
+  constructor({ store, config, settings, catalog, docs }) {
+    Object.assign(this, { store, config, settings, catalog, docs });
   }
 
   /** Every recorded deployment, newest first. */
@@ -8817,14 +9160,7 @@ export class RunbookView {
       );
     }
 
-    const isOutdated = (used) => {
-      const current = this.store.get('documents', used.id);
-      return !current || current.archived || current.version !== used.version;
-    };
-    // A document that was missing when the steps were built, and is there now.
-    const documents = this.store.list('documents').filter((d) => !d.archived);
-    const wanted = new Set(rb.phases.flatMap((p) => p.steps.filter((s) => s.missing && s.role).map((s) => s.role)));
-    const arrived = documents.filter((d) => wanted.has(d.role));
+    const documents = this.docs();
     const mistakes = checkDocs(documents.filter((d) => !d.starter && rb.documents.some((used) => used.id === d.id)))
       .filter((p) => p.level === 'stop')
       .map((p) => ({
@@ -8846,7 +9182,7 @@ export class RunbookView {
       closure: closure && { ...closure, outcomeLabel: OUTCOME[closure.outcome] },
       progress: progressOf(rb),
       needsRecord: needsRecord(rb),
-      newerDocs: closure ? [] : [...rb.documents.filter(isOutdated), ...arrived].map((d) => d.name),
+      newerDocs: closure ? [] : changedDocuments(rb, generate({ draft: rb.release, docs: documents, catalog })),
     });
   }
 }
@@ -9903,6 +10239,12 @@ export const dayIn = (value, zone) => new Date(value).toLocaleDateString('en-CA'
 4. Test it in `test/app.test.js`.
 
 The Procedures page shows the new kind by itself.
+
+## Which service a document is for
+
+`server/documents/scope.js` reads it from the file name (`readName`), with the list of services of that moment. Nothing about it is stored, so a new or renamed service works at once. Only what a person chose on the Procedures page is stored, in `services` and `adds` of the document. `chooser` in the same file then picks the documents: the service's own first, else the general one.
+
+The rules for users are in `docs/HOW-TO-UPDATE.md`. A test checks the table of file names in it.
 
 ## How a step finds its place
 
@@ -10968,6 +11310,71 @@ test('a Word file saved in the documents folder reaches the runbook by itself', 
   assert.match(rb.phases.find((p) => p.id === 'post').steps[0].action, /Uploaded text/);
 });
 
+test('a document for one service: added, given to another service, and removed from the folder', async () => {
+  const { draft } = (
+    await call('POST', '/api/import', {
+      jiraKey: 'DEMO-500',
+      jiraEmail: 'a.b@example.com',
+      confluenceUrl: 'https://c.example/pages/viewpage.action?pageId=77',
+      query: 'December 29',
+    })
+  ).body;
+  const { id } = (await call('POST', '/api/runbooks', { ...draft, title: 'Own documents' })).body;
+  const stepsOf = async (target) => {
+    const { phases } = (await call('GET', `/api/runbooks/${id}`)).body;
+    return phases.find((p) => p.id === `deploy.${target}`).steps.map((s) => s.title);
+  };
+  const until = async (isDone, what) => {
+    for (let i = 0; i < 100; i++) {
+      if (await isDone()) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.fail(what);
+  };
+  const general = await stepsOf('cims-services');
+  const steps = [{ title: 'Deploy PROD the CIMS way', action: 'Run it' }];
+  const body = { role: 'service-deployment', steps, services: ['cims-services'] };
+  const doc = (await call('POST', '/api/documents/written', body)).body;
+  assert.deepEqual(
+    [doc.name, doc.serviceNames],
+    ['CIMS Service - Service deployment - written in the app.docx', ['CIMS Service']],
+  );
+  assert.deepEqual(await stepsOf('cims-services'), ['Deploy PROD the CIMS way']);
+  assert.deepEqual(await stepsOf('oneapproval'), general, 'the other services keep the general steps');
+
+  await call('PATCH', `/api/documents/${doc.id}`, { services: ['oneapproval'] });
+  assert.deepEqual(await stepsOf('cims-services'), general);
+  await call('PATCH', `/api/documents/${doc.id}`, { adds: true });
+  assert.deepEqual(await stepsOf('oneapproval'), [...general, 'Deploy PROD the CIMS way']);
+  assert.equal((await call('PATCH', `/api/documents/${doc.id}`, { services: ['nobody'] })).status, 400);
+
+  // Out of the folder: no longer used. Back again: used again, still for the service that was chosen.
+  const file = path.join(config.docsDir, doc.name);
+  const saved = await fs.readFile(file);
+  await new Promise((r) => setTimeout(r, 200)); // the folder has been read once with this file
+  await fs.rm(file);
+  await until(async () => (await stepsOf('oneapproval')).length === general.length, 'the removed file is still used');
+  await fs.writeFile(file, saved);
+  await until(async () => (await stepsOf('oneapproval')).length === general.length + 1, 'the file did not come back');
+});
+
+test('a document for an unknown service waits until that service is added', async () => {
+  const form = new FormData();
+  form.append('files', new Blob(['# Billing\n\n[1] Deploy PROD\n\nDo it']), 'Billing-Service-Deployment.md');
+  await call('POST', '/api/documents', form);
+  const find = async () => {
+    const { documents, problems } = (await call('GET', '/api/documents')).body;
+    const doc = documents.find((d) => d.name.startsWith('Billing'));
+    return [doc.unknown, doc.serviceNames, problems.some((p) => /"billing"/.test(p.text))];
+  };
+  assert.deepEqual(await find(), ['billing', [], true]);
+  const services = (await call('GET', '/api/catalog')).body;
+  await call('PUT', '/api/catalog', [...services, { name: 'Billing Service', kind: 'service' }]);
+  assert.deepEqual(await find(), ['', ['Billing Service'], false]);
+  await call('PUT', '/api/catalog', services);
+  assert.deepEqual(await find(), ['billing', [], true], 'the service was removed again');
+});
+
 /test/demo.js
 // Starts the app with made-up Jira and Confluence data, in a temporary folder.
 // Nothing here touches your real data. Run: node test/demo.js
@@ -11550,9 +11957,10 @@ test('test sign-ins work on a laptop and are ignored in production', async () =>
 /test/parts.test.js
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import { loadConfig } from '../server/config.js';
 import { checkDocs } from '../server/documents/checks.js';
-import { guessRole } from '../server/documents/roles.js';
+import { ROLES, guessRole } from '../server/documents/roles.js';
 import { parseSteps } from '../server/documents/steps.js';
 import { toHtml } from '../server/documents/to-html.js';
 import { textOf } from '../server/html.js';
@@ -11561,6 +11969,8 @@ import { pageFromText, pageRef, readPage, normDates, sliceByText } from '../serv
 import { emailFromName } from '../server/sources/jira-email.js';
 import { normaliseIssue } from '../server/sources/jira.js';
 import { dashboardOf, lastMonths } from '../server/routes/dashboard.js';
+import { docsInUse, readName, resolveDoc } from '../server/documents/scope.js';
+import { generate } from '../server/runbook/generate.js';
 import { neededProcedures } from '../server/runbook/needs.js';
 import { outlineOf } from '../server/runbook/outline.js';
 import { linker } from '../server/runbook/links.js';
@@ -12018,6 +12428,105 @@ test('tells a mistake in a shared document once, and never calls that document r
   assert.equal(vault.sameMistakeAs, undefined);
   assert.equal(config.sameMistakeAs, 'Vault secrets');
   assert.ok(config.problems.some((p) => p.level === 'stop'));
+});
+
+test('the file name says what a document is for, and for which service', () => {
+  const read = (name) => {
+    const { role, services, unknown, adds } = readName(name, catalog);
+    return [role, services.join(), unknown, adds].join(' | ');
+  };
+  const cases = {
+    // For everybody
+    'Service-Deployment.docx': 'service-deployment |  |  | false',
+    'Service-Deployment-v2 final.docx': 'service-deployment |  |  | false',
+    'Pre-Deployment.docx': 'pre-deployment |  |  | false',
+    'Orion-Post-Deployment.docx': 'post-deployment |  |  | false',
+    'Config-Update.docx': 'config-update |  |  | false',
+    'RHDH-and-Services-Config.docx': 'service-config |  |  | false',
+    // For one service
+    'CIMS-Service-Deployment.docx': 'service-deployment | cims-services |  | false',
+    'OneApproval-Deployment.docx': 'service-deployment | oneapproval |  | false',
+    'one approval deploy.docx': 'service-deployment | oneapproval |  | false',
+    'OneApprovalDeployment_v2.docx': 'service-deployment | oneapproval |  | false',
+    'Workspace-Manager.docx': 'service-deployment | workspace-manager |  | false',
+    'ETL special steps.docx': 'service-deployment | etl |  | true',
+    'Tops-DB-Deployment.docx': 'service-deployment | topsdb |  | false',
+    'Tops-DB-Database.docx': 'database | topsdb |  | false',
+    'CMDB-Service-Config.docx': 'service-config | cmdb-service |  | false',
+    'Netutils-ConfigMap-and-Secrets.docx': 'service-config | netutils-service |  | false',
+    'Grafana-Vault-Secrets.docx': 'vault-secrets | grafana |  | false',
+    'CIMS-Rollback.docx': 'rollback | cims-services |  | false',
+    'RHDH-Rollback.docx': 'rollback | rhdh |  | false',
+    'CIMS-and-ETL-Deployment.docx': 'service-deployment | cims-services,etl |  | false',
+    // A service that is not in the list is never used for the others
+    'Billing-Service-Deployment.docx': 'service-deployment |  | billing | false',
+    'Billing-Deployment.docx': 'service-deployment |  | billing | false',
+    // Not a procedure
+    'CIMS-Architecture.docx': 'reference | cims-services |  | false',
+  };
+  for (const [name, wanted] of Object.entries(cases)) assert.equal(read(name), wanted, name);
+});
+
+test('each service gets its own steps, and services and documents can come and go', () => {
+  const doc = (name, titles) => {
+    const steps = titles.map((title, i) => ({ id: `S${i}`, title, topic: 'both', scope: 'both' }));
+    return { id: name, name, autoRole: true, version: 1, steps, notes: [], html: '' };
+  };
+  const target = (id, name) => ({ id, name, kind: 'service', flags: {}, variables: [], plugins: [] });
+  const cims = target('cims-services', 'CIMS Service');
+  const etl = target('etl', 'ETL');
+  const all = [
+    doc('Service-Deployment.docx', ['Build UAT', 'Deploy PROD']),
+    doc('CIMS-Deployment.docx', ['CIMS in UAT', 'CIMS in PROD']),
+    doc('ETL-special-steps.docx', ['Stop the scheduler']),
+    doc('Rollback.docx', ['Go back']),
+    doc('CIMS-Rollback.docx', ['Go back with CIMS']),
+    doc('Billing-Service-Deployment.docx', ['Billing in PROD']),
+  ];
+  const steps = (docs, targets, services = catalog) => {
+    const { phases } = generate({ draft: { targets }, docs: docsInUse(docs, services), catalog: services });
+    return Object.fromEntries(phases.map((p) => [p.id, p.steps.map((s) => (s.missing ? 'MISSING' : s.title))]));
+  };
+  let found = steps(all, [cims, etl]);
+  assert.deepEqual(found['uat.cims-services'], ['CIMS in UAT']);
+  assert.deepEqual(found['deploy.cims-services'], ['CIMS in PROD'], 'in place of the general steps');
+  assert.deepEqual(found['deploy.etl'], ['Deploy PROD', 'Stop the scheduler'], 'after the general steps');
+  assert.deepEqual(found.rollback, ['Go back', 'Go back with CIMS']);
+  assert.deepEqual(steps(all, [etl]).rollback, ['Go back'], 'CIMS is not deployed');
+
+  // The document of a service is taken away: the general one is used again.
+  const without = (...names) => all.filter((d) => !names.includes(d.name));
+  assert.deepEqual(steps(without('CIMS-Deployment.docx'), [cims])['deploy.cims-services'], ['Deploy PROD']);
+  // No general document: only the service without its own document has a gap.
+  found = steps(without('Service-Deployment.docx', 'ETL-special-steps.docx'), [cims, etl]);
+  assert.deepEqual([found['deploy.cims-services'], found['deploy.etl']], [['CIMS in PROD'], ['MISSING']]);
+
+  // The unknown service is added to the list, and its document is used at once.
+  const more = [...catalog, { id: 'billing', name: 'Billing Service', kind: 'service' }];
+  assert.deepEqual(steps(all, [target('billing', 'Billing Service')], more)['deploy.billing'], ['Billing in PROD']);
+  // A service is removed: its document is not used for the others.
+  const fewer = catalog.filter((s) => s.id !== 'cims-services');
+  assert.equal(resolveDoc(all[1], fewer).unknown, 'cims');
+  const chosen = { ...all[0], services: ['cims-services'] };
+  assert.equal(resolveDoc(chosen, fewer).unknown, 'cims-services', 'also when a person chose it');
+  assert.deepEqual(steps(all, [etl], fewer)['deploy.etl'], ['Deploy PROD', 'Stop the scheduler']);
+
+  const needs = neededProcedures({ targets: [cims, etl] }, docsInUse(without('Service-Deployment.docx'), catalog));
+  const { state, docs } = needs.find((n) => n.id === 'services');
+  assert.equal(state, 'ready');
+  assert.deepEqual(docs[0].only, ['CIMS Service']);
+});
+
+test('the table of file names in the guide is true', async () => {
+  const guide = await fs.readFile(new URL('../docs/HOW-TO-UPDATE.md', import.meta.url), 'utf8');
+  const rows = [...guide.matchAll(/^\| `(.+?)` \| (.+?) \| (.+?) \|/gm)];
+  assert.ok(rows.length > 10);
+  for (const [, name, usedFor, who] of rows) {
+    const { role, services } = resolveDoc({ name, autoRole: true }, catalog);
+    const names = services.map((id) => catalog.find((s) => s.id === id).name).join(' and ');
+    const all = role.startsWith('rhdh-') ? 'RHDH' : 'All services';
+    assert.deepEqual([ROLES[role], names || all], [usedFor, who], name);
+  }
 });
 
 /test/store.test.js
@@ -12541,7 +13050,9 @@ function DropArea({ onFiles, busy }) {
         <strong>Drop your Word files here</strong>
         <p className="muted small">
           Word documents (.docx), up to 20 at once. Screenshots inside them stay next to their step. The file name
-          decides what each one is used for, and you can change that below.
+          decides what each one is used for, and you can change that below. Is a file for one service only? Put the name
+          of the service in the file name, such as <b>CIMS-Deployment.docx</b>. Add the word <b>Special</b> when its
+          steps come after the general ones, not in place of them.
         </p>
       </div>
       <ChooseWord label={busy ? 'Reading' : 'Choose Word files'} multiple primary disabled={busy} onFiles={onFiles} />
@@ -12549,12 +13060,21 @@ function DropArea({ onFiles, busy }) {
   );
 }
 
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function usedFor(r, roles) {
+  if (r.unknown) return `not used yet, because "${r.unknown}" is not in your list of services`;
+  if (r.role === 'reference') return 'not used in runbooks. Choose below what it is for';
+  if (r.role.startsWith('rhdh-')) return `used for "${roles[r.role]}"`;
+  return `used for "${roles[r.role]}", ${r.services.length ? `only ${r.serviceNames.join(' and ')}` : 'all services'}`;
+}
+
 function resultText(r, roles) {
   if (!r.ok) return r.error;
   if (r.unchanged) return 'the same as before, so nothing changed';
   const parts = [
-    `used for "${roles[r.role]}"`,
-    `${r.stepCount} steps`,
+    usedFor(r, roles),
+    count(r.stepCount, 'step'),
     `${r.pictures} ${r.pictures === 1 ? 'picture' : 'pictures'}`,
   ];
   if (r.lostPictures)
@@ -12563,9 +13083,54 @@ function resultText(r, roles) {
   return parts.join(', ');
 }
 
+// These can be written for each service. With them, a document of one service can also take the general one's place.
+const PER_SERVICE = ['service-deployment', 'service-config', 'vault-secrets', 'config-update'];
+const hasScope = (role) => role !== 'reference' && !role.startsWith('rhdh-');
+
+/** Which services a document is for. */
+function Scope({ doc, services, onChange, canEdit }) {
+  if (doc.starter || !hasScope(doc.role)) return null;
+  const isOne = doc.services.length > 0;
+  if (!canEdit)
+    return <div className="small muted">{isOne ? `Only ${doc.serviceNames.join(' and ')}` : 'All services'}</div>;
+  const value = doc.unknown ? '?' : doc.services.join(',');
+  return (
+    <div className="scope">
+      {doc.unknown && <State kind="bad">Not used: "{doc.unknown}" is not in your services</State>}
+      <select
+        aria-label={`Services for ${doc.name}`}
+        value={value}
+        onChange={(e) => onChange({ services: e.target.value ? e.target.value.split(',') : [] })}
+      >
+        {doc.unknown && <option value="?">Choose the service</option>}
+        <option value="">All services</option>
+        {isOne && !services.some((s) => s.id === value) && (
+          <option value={value}>Only {doc.serviceNames.join(' and ')}</option>
+        )}
+        {services.map((s) => (
+          <option key={s.id} value={s.id}>
+            Only {s.name}
+          </option>
+        ))}
+      </select>
+      {isOne && PER_SERVICE.includes(doc.role) && (
+        <select
+          aria-label={`How ${doc.name} is used`}
+          value={doc.adds ? 'adds' : ''}
+          onChange={(e) => onChange({ adds: !!e.target.value })}
+        >
+          <option value="">In place of the general steps</option>
+          <option value="adds">After the general steps</option>
+        </select>
+      )}
+    </div>
+  );
+}
+
 export function Documents() {
   const { status, run, canEdit } = useApp();
   const state = useLoad('/documents');
+  const services = useLoad('/catalog').data || [];
   const [results, setResults] = useState([]);
   const [busy, setBusy] = useState(false);
 
@@ -12637,6 +13202,7 @@ export function Documents() {
             ))}
           </select>
         )}
+        <Scope doc={doc} services={services} canEdit={canEdit} onChange={(body) => change(doc, body, 'Saved')} />
       </td>
       <td>
         {doc.starter ? (
@@ -12708,11 +13274,20 @@ export function Documents() {
   return (
     <Page
       title="Procedures"
-      about="The Word documents every runbook is built from. Upload a newer version at any time; the old one is kept."
+      about={
+        <>
+          The Word documents every runbook is built from. Add, change or remove them at any time.{' '}
+          <Link to="/guide">How to update</Link>
+        </>
+      }
     >
       {canEdit && <DropArea busy={busy} onFiles={(files) => upload(files)} />}
       {results.length > 0 && (
-        <Note kind={results.some((r) => !r.ok || r.lostPictures) ? 'warn' : 'good'} title="Result" role="status">
+        <Note
+          kind={results.some((r) => !r.ok || r.lostPictures || r.unknown) ? 'warn' : 'good'}
+          title="Result"
+          role="status"
+        >
           <ul>
             {results.map((r) => (
               <li key={r.name}>
@@ -12735,6 +13310,7 @@ export function Documents() {
         <WriteSteps
           {...writing}
           title={status.roles[writing.role]}
+          services={hasScope(writing.role) ? services : []}
           onClose={() => setWriting(null)}
           onSaved={state.reload}
         />
@@ -12746,7 +13322,11 @@ export function Documents() {
               <Table columns={['Used for', 'Word document', 'Steps', 'Pictures', 'Steps with TBD', '']}>
                 {Object.entries(status.roles).flatMap(([role, label]) => {
                   const docs = documents.filter((d) => d.role === role);
-                  return docs.length ? docs.map((d) => documentRow(role, label, d)) : [emptyRow(role, label)];
+                  const hasGeneral = docs.some((d) => !d.services.length && !d.unknown);
+                  return [
+                    !hasGeneral && emptyRow(role, docs.length ? `${label}, all other services` : label),
+                    ...docs.map((d) => documentRow(role, label, d)),
+                  ];
                 })}
               </Table>
             </Section>
@@ -12837,7 +13417,7 @@ export function DocumentPage({ id }) {
         <Page
           title={d.title}
           back={<Link to="/documents">Procedures</Link>}
-          about={`${d.starter ? 'Built-in example' : `${d.name}, version ${d.version}`}. Used for ${status.roles[d.role]}.`}
+          about={`${d.starter ? 'Built-in example' : `${d.name}, version ${d.version}`}. Used for ${status.roles[d.role]}${d.services.length ? `, only ${d.serviceNames.join(' and ')}` : ''}.`}
         >
           <Section
             title={`Steps found: ${d.steps.length}`}
@@ -13240,6 +13820,64 @@ function TheEnd({ rb, items, show }) {
         <button onClick={() => go(`/runbooks/${rb.id}`)}>Back to the overview</button>
       </div>
     </article>
+  );
+}
+
+/web/src/guide.jsx
+// "How to update": the rules for services and documents, from docs/HOW-TO-UPDATE.md.
+// The text is put into the pages by "npm run build", so there is only one guide to keep up to date.
+import { marked } from 'marked';
+import { Html, Page, Section, go } from './lib.jsx';
+import text from '../../docs/HOW-TO-UPDATE.md?raw';
+
+const idOf = (title) =>
+  title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+
+// Every "## heading" becomes one section of the page.
+const [start, ...parts] = text.replace(/\r/g, '').split(/^## /m);
+const TITLE = start.match(/^# (.+)$/m)[1];
+const INTRO = marked.parse(start.replace(/^# .+$/m, ''));
+const SECTIONS = parts.map((part) => {
+  const end = part.indexOf('\n');
+  const title = part.slice(0, end).trim();
+  return { id: idOf(title), title, html: marked.parse(part.slice(end)) };
+});
+
+export function Guide() {
+  return (
+    <Page
+      title={TITLE}
+      actions={
+        <>
+          <button onClick={() => go('/settings#services')}>Change services</button>
+          <button className="primary" onClick={() => go('/documents')}>
+            Change documents
+          </button>
+        </>
+      }
+    >
+      <div className="guide">
+        <nav aria-label="In this guide">
+          <b>In this guide</b>
+          {SECTIONS.map((s) => (
+            <a key={s.id} href={`#${s.id}`}>
+              {s.title}
+            </a>
+          ))}
+        </nav>
+        <div className="stack">
+          <Html html={INTRO} />
+          {SECTIONS.map((s) => (
+            <Section key={s.id} id={s.id} title={s.title}>
+              <Html html={s.html} />
+            </Section>
+          ))}
+        </div>
+      </div>
+    </Page>
   );
 }
 
@@ -13661,7 +14299,7 @@ export function Html({ html }) {
   };
   return (
     <>
-      {/* The server has already removed everything unsafe from this HTML (server/html.js). */}
+      {/* The server has already removed everything unsafe from this HTML (server/html.js). The guide is our own text. */}
       <div
         ref={ref}
         className="doc"
@@ -13725,6 +14363,7 @@ import { DocumentPage, Documents } from './documents.jsx';
 import { Dashboard } from './dashboard.jsx';
 import { History } from './history.jsx';
 import { Settings } from './settings.jsx';
+import { Guide } from './guide.jsx';
 import { Usage } from './usage.jsx';
 
 const SCREENS = [
@@ -13737,6 +14376,7 @@ const SCREENS = [
   [/^\/dashboard$/, () => <Dashboard />],
   [/^\/history$/, () => <History />],
   [/^\/settings$/, () => <Settings />],
+  [/^\/guide$/, () => <Guide />],
   [/^\/usage$/, () => <Usage />],
 ];
 function Screen({ path }) {
@@ -13757,6 +14397,7 @@ const MENU = [
   ['/documents', 'Procedures', /^\/documents/],
   ['/history', 'Deployment history', /^\/history/],
   ['/settings', 'Settings', /^\/settings/],
+  ['/guide', 'How to update', /^\/guide/],
 ];
 
 const ADMIN_MENU = [['/usage', 'Usage', /^\/usage/]];
@@ -14004,12 +14645,17 @@ export function Procedure({ need: n, onChanged }) {
       </div>
       {n.state === 'missing' && (
         <p>
-          The app has no steps for this, so the runbook would have a hole here. Upload your Word document, or write the
-          steps now.
+          The app has no steps for this
+          {n.without.length > 0 && n.without.length < n.targets.length && ` for ${n.without.join(', ')}`}, so the
+          runbook would have a hole here. Upload your Word document, or write the steps now.
         </p>
       )}
       {n.state === 'example' && (
-        <p>You have not given your own document for this. Upload it, or check that the example fits.</p>
+        <p>
+          You have not given your own document for this
+          {n.without.length > 0 && n.without.length < n.targets.length && ` for ${n.without.join(', ')}`}. Upload it, or
+          check that the example fits.
+        </p>
       )}
       {n.sameMistakeAs ? (
         <p>
@@ -14025,7 +14671,8 @@ export function Procedure({ need: n, onChanged }) {
       {steps.length > 0 && (
         <details>
           <summary className="small">
-            {n.docs.map((d) => d.name).join(', ')}: {steps.length} {steps.length === 1 ? 'step' : 'steps'}
+            {n.docs.map((d) => (d.only.length ? `${d.name} (only ${d.only.join(', ')})` : d.name)).join(', ')}:{' '}
+            {steps.length} {steps.length === 1 ? 'step' : 'steps'}
             {tbd > 0 && `, ${tbd} with TBD`}
           </summary>
           <ol className="small">
@@ -14072,10 +14719,11 @@ export function Procedure({ need: n, onChanged }) {
 const NEW_STEP = { title: '', where: '', action: '', expected: '', ifNot: '' };
 
 /** A window to type the steps of a procedure. The server keeps them as a Word file. */
-export function WriteSteps({ role, title, docId, onClose, onSaved }) {
+export function WriteSteps({ role, title, docId, services = [], onClose, onSaved }) {
   const { run, message } = useApp();
   const dialog = useRef();
   const [steps, setSteps] = useState([NEW_STEP]);
+  const [service, setService] = useState(''); // empty: all services
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     dialog.current.showModal();
@@ -14097,7 +14745,10 @@ export function WriteSteps({ role, title, docId, onClose, onSaved }) {
     e.preventDefault();
     setBusy(true);
     const done = `Saved ${steps.length} steps for ${title}`;
-    const saved = await run(() => api('POST', '/documents/written', { role, steps }), done);
+    const saved = await run(
+      () => api('POST', '/documents/written', { id: docId, role, steps, services: service ? [service] : [] }),
+      done,
+    );
     setBusy(false);
     if (!saved) return;
     onSaved();
@@ -14126,6 +14777,20 @@ export function WriteSteps({ role, title, docId, onClose, onSaved }) {
         </div>
       </header>
       <form onSubmit={save}>
+        {!docId && services.length > 0 && (
+          <div className="write-for">
+            <Field label="Which service are these steps for?">
+              <select value={service} onChange={(e) => setService(e.target.value)}>
+                <option value="">All services</option>
+                {services.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    Only {s.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        )}
         <ol className="write-list">
           {steps.map((s, i) => (
             <li key={i} className="enter">
@@ -16343,7 +17008,7 @@ export function Phase({ phase, rb, act, editable, next: nextPhase, open, wanted 
             isNext={s === next && phase.when !== 'if-needed'}
             openAtFirst={showAll || s === next || s.key === wanted}
             wanted={s.key === wanted}
-            suffix={phase.id === 'close' ? rb.release.targets.find((t) => t.id === s.targetId)?.name : ''}
+            suffix={phase.targetId ? '' : rb.release.targets.find((t) => t.id === s.targetId)?.name}
           />
         ))}
       </ol>
@@ -16897,7 +17562,7 @@ const Activity = ({ rb }) => (
 // choosing some of them for a release, and editing one of them in Settings.
 import { useEffect, useRef, useState } from 'react';
 import { Check, Plus, Search } from 'lucide-react';
-import { Empty, Field, Loaded, Section, api, useApp, useLoad } from './lib.jsx';
+import { Empty, Field, Link, Loaded, Section, api, useApp, useLoad } from './lib.jsx';
 
 const matches = (service, text) =>
   [service.name, service.build, service.deployment, service.repo, ...(service.aliases || [])]
@@ -17024,6 +17689,10 @@ function ServiceEditor({ items, onSaved }) {
   const { run, isAdmin } = useApp();
   const [find, setFind] = useState('');
   const [openId, setOpenId] = useState(items[0]?.id);
+  // The guide opens this page at the list of services.
+  useEffect(() => {
+    if (location.hash === '#services') document.getElementById('services')?.scrollIntoView();
+  }, []);
   const [draft, setDraft] = useState(null); // the changes to the open service that are not saved yet
 
   const open = (id) => {
@@ -17054,8 +17723,14 @@ function ServiceEditor({ items, onSaved }) {
 
   return (
     <Section
+      id="services"
       title={`Services (${items.length})`}
-      about="These names fill the commands in the steps."
+      about={
+        <>
+          These names fill the commands in the steps, and tell which documents are for which service.{' '}
+          <Link to="/guide">How to update</Link>
+        </>
+      }
       actions={isAdmin && <button onClick={() => open('')}>Add a service</button>}
       flush
     >
@@ -18854,6 +19529,30 @@ dialog::backdrop {
   height: 18px;
   margin: 0;
 }
+.guide {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+.guide nav {
+  position: sticky;
+  top: 12px;
+  display: grid;
+  gap: 9px;
+}
+.guide section {
+  scroll-margin-top: 12px;
+}
+.scope {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.write-for {
+  max-width: 420px;
+  padding: 14px 20px 0;
+}
 .mark-all {
   display: grid;
   gap: 10px;
@@ -19077,6 +19776,9 @@ dialog::backdrop {
 .doc th {
   padding: 5px 10px;
   border: 1px solid var(--line);
+}
+.doc tr:last-child td {
+  border-bottom: 1px solid var(--line);
 }
 .ph-ok {
   font-weight: 600;

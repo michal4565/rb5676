@@ -2,6 +2,7 @@
 import { DEPLOY_STATUS, ENVS, FINISHED, GOOD, OUTCOME, RUNBOOK_STATUS, SIGN_STATUS } from '../helpers.js';
 import { HOME_ZONE, dayIn } from '../time.js';
 import { linker } from './links.js';
+import { changedDocuments, generate } from './generate.js';
 import { gapsOf } from './gaps.js';
 import { outlineOf } from './outline.js';
 import { checkDocs } from '../documents/checks.js';
@@ -32,8 +33,8 @@ function addNumbers(full) {
 }
 
 export class RunbookView {
-  constructor({ store, config, settings, catalog }) {
-    Object.assign(this, { store, config, settings, catalog });
+  constructor({ store, config, settings, catalog, docs }) {
+    Object.assign(this, { store, config, settings, catalog, docs });
   }
 
   /** Every recorded deployment, newest first. */
@@ -130,14 +131,7 @@ export class RunbookView {
       );
     }
 
-    const isOutdated = (used) => {
-      const current = this.store.get('documents', used.id);
-      return !current || current.archived || current.version !== used.version;
-    };
-    // A document that was missing when the steps were built, and is there now.
-    const documents = this.store.list('documents').filter((d) => !d.archived);
-    const wanted = new Set(rb.phases.flatMap((p) => p.steps.filter((s) => s.missing && s.role).map((s) => s.role)));
-    const arrived = documents.filter((d) => wanted.has(d.role));
+    const documents = this.docs();
     const mistakes = checkDocs(documents.filter((d) => !d.starter && rb.documents.some((used) => used.id === d.id)))
       .filter((p) => p.level === 'stop')
       .map((p) => ({
@@ -159,7 +153,7 @@ export class RunbookView {
       closure: closure && { ...closure, outcomeLabel: OUTCOME[closure.outcome] },
       progress: progressOf(rb),
       needsRecord: needsRecord(rb),
-      newerDocs: closure ? [] : [...rb.documents.filter(isOutdated), ...arrived].map((d) => d.name),
+      newerDocs: closure ? [] : changedDocuments(rb, generate({ draft: rb.release, docs: documents, catalog })),
     });
   }
 }

@@ -67,7 +67,7 @@ function pictureType(buffer) {
   return fail(400, 'Add a PNG or JPG picture.');
 }
 
-export function addRunbookRoutes(api, { store, config, settings, catalog, view, activity }) {
+export function addRunbookRoutes(api, { store, config, settings, catalog, docs, view, activity }) {
   const load = (id) => store.get('runbooks', id) || fail(404, 'Runbook not found');
 
   /** The newest line of the runbook's own record also goes to the Usage page. */
@@ -100,7 +100,7 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
   api.post('/runbooks/check', (req, res) => {
     const { targets, database } = req.body || {};
     const release = cleanRelease({ title: 'Check', targets, database }, catalog());
-    res.json(neededProcedures(release, store.list('documents')));
+    res.json(neededProcedures(release, docs()));
   });
 
   let creating = Promise.resolve(); // one at a time, so two runbooks never get the same number
@@ -123,7 +123,7 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
         createdBy: by,
         updatedAt: now(),
         release,
-        ...generate({ draft: release, docs: store.list('documents'), catalog: catalog() }),
+        ...generate({ draft: release, docs: docs(), catalog: catalog() }),
         matrix: matrixFor(release.targets),
         signoffs: settings().signoffs.map((role) => ({ role, status: 'pending', name: '', at: '', comment: '' })),
         updates: [],
@@ -155,7 +155,7 @@ export function addRunbookRoutes(api, { store, config, settings, catalog, view, 
         if (removed && Object.values(rb.matrix[t.id] || {}).some((d) => d.status !== 'none'))
           fail(409, `${t.name} already has a deployment recorded, so it cannot be removed.`);
       }
-      rebuild(rb, release, { store, catalog });
+      rebuild(rb, release, { docs, catalog });
       rb.matrix = matrixFor(release.targets, rb.matrix);
       log(rb, by, 'Updated the release details and rebuilt the steps from the current documents');
     }),

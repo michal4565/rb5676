@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import { loadConfig } from '../server/config.js';
 import { checkDocs } from '../server/documents/checks.js';
-import { guessRole } from '../server/documents/roles.js';
+import { ROLES, guessRole } from '../server/documents/roles.js';
 import { parseSteps } from '../server/documents/steps.js';
 import { toHtml } from '../server/documents/to-html.js';
 import { textOf } from '../server/html.js';
@@ -11,6 +12,8 @@ import { pageFromText, pageRef, readPage, normDates, sliceByText } from '../serv
 import { emailFromName } from '../server/sources/jira-email.js';
 import { normaliseIssue } from '../server/sources/jira.js';
 import { dashboardOf, lastMonths } from '../server/routes/dashboard.js';
+import { docsInUse, readName, resolveDoc } from '../server/documents/scope.js';
+import { generate } from '../server/runbook/generate.js';
 import { neededProcedures } from '../server/runbook/needs.js';
 import { outlineOf } from '../server/runbook/outline.js';
 import { linker } from '../server/runbook/links.js';
@@ -468,4 +471,103 @@ test('tells a mistake in a shared document once, and never calls that document r
   assert.equal(vault.sameMistakeAs, undefined);
   assert.equal(config.sameMistakeAs, 'Vault secrets');
   assert.ok(config.problems.some((p) => p.level === 'stop'));
+});
+
+test('the file name says what a document is for, and for which service', () => {
+  const read = (name) => {
+    const { role, services, unknown, adds } = readName(name, catalog);
+    return [role, services.join(), unknown, adds].join(' | ');
+  };
+  const cases = {
+    // For everybody
+    'Service-Deployment.docx': 'service-deployment |  |  | false',
+    'Service-Deployment-v2 final.docx': 'service-deployment |  |  | false',
+    'Pre-Deployment.docx': 'pre-deployment |  |  | false',
+    'Orion-Post-Deployment.docx': 'post-deployment |  |  | false',
+    'Config-Update.docx': 'config-update |  |  | false',
+    'RHDH-and-Services-Config.docx': 'service-config |  |  | false',
+    // For one service
+    'CIMS-Service-Deployment.docx': 'service-deployment | cims-services |  | false',
+    'OneApproval-Deployment.docx': 'service-deployment | oneapproval |  | false',
+    'one approval deploy.docx': 'service-deployment | oneapproval |  | false',
+    'OneApprovalDeployment_v2.docx': 'service-deployment | oneapproval |  | false',
+    'Workspace-Manager.docx': 'service-deployment | workspace-manager |  | false',
+    'ETL special steps.docx': 'service-deployment | etl |  | true',
+    'Tops-DB-Deployment.docx': 'service-deployment | topsdb |  | false',
+    'Tops-DB-Database.docx': 'database | topsdb |  | false',
+    'CMDB-Service-Config.docx': 'service-config | cmdb-service |  | false',
+    'Netutils-ConfigMap-and-Secrets.docx': 'service-config | netutils-service |  | false',
+    'Grafana-Vault-Secrets.docx': 'vault-secrets | grafana |  | false',
+    'CIMS-Rollback.docx': 'rollback | cims-services |  | false',
+    'RHDH-Rollback.docx': 'rollback | rhdh |  | false',
+    'CIMS-and-ETL-Deployment.docx': 'service-deployment | cims-services,etl |  | false',
+    // A service that is not in the list is never used for the others
+    'Billing-Service-Deployment.docx': 'service-deployment |  | billing | false',
+    'Billing-Deployment.docx': 'service-deployment |  | billing | false',
+    // Not a procedure
+    'CIMS-Architecture.docx': 'reference | cims-services |  | false',
+  };
+  for (const [name, wanted] of Object.entries(cases)) assert.equal(read(name), wanted, name);
+});
+
+test('each service gets its own steps, and services and documents can come and go', () => {
+  const doc = (name, titles) => {
+    const steps = titles.map((title, i) => ({ id: `S${i}`, title, topic: 'both', scope: 'both' }));
+    return { id: name, name, autoRole: true, version: 1, steps, notes: [], html: '' };
+  };
+  const target = (id, name) => ({ id, name, kind: 'service', flags: {}, variables: [], plugins: [] });
+  const cims = target('cims-services', 'CIMS Service');
+  const etl = target('etl', 'ETL');
+  const all = [
+    doc('Service-Deployment.docx', ['Build UAT', 'Deploy PROD']),
+    doc('CIMS-Deployment.docx', ['CIMS in UAT', 'CIMS in PROD']),
+    doc('ETL-special-steps.docx', ['Stop the scheduler']),
+    doc('Rollback.docx', ['Go back']),
+    doc('CIMS-Rollback.docx', ['Go back with CIMS']),
+    doc('Billing-Service-Deployment.docx', ['Billing in PROD']),
+  ];
+  const steps = (docs, targets, services = catalog) => {
+    const { phases } = generate({ draft: { targets }, docs: docsInUse(docs, services), catalog: services });
+    return Object.fromEntries(phases.map((p) => [p.id, p.steps.map((s) => (s.missing ? 'MISSING' : s.title))]));
+  };
+  let found = steps(all, [cims, etl]);
+  assert.deepEqual(found['uat.cims-services'], ['CIMS in UAT']);
+  assert.deepEqual(found['deploy.cims-services'], ['CIMS in PROD'], 'in place of the general steps');
+  assert.deepEqual(found['deploy.etl'], ['Deploy PROD', 'Stop the scheduler'], 'after the general steps');
+  assert.deepEqual(found.rollback, ['Go back', 'Go back with CIMS']);
+  assert.deepEqual(steps(all, [etl]).rollback, ['Go back'], 'CIMS is not deployed');
+
+  // The document of a service is taken away: the general one is used again.
+  const without = (...names) => all.filter((d) => !names.includes(d.name));
+  assert.deepEqual(steps(without('CIMS-Deployment.docx'), [cims])['deploy.cims-services'], ['Deploy PROD']);
+  // No general document: only the service without its own document has a gap.
+  found = steps(without('Service-Deployment.docx', 'ETL-special-steps.docx'), [cims, etl]);
+  assert.deepEqual([found['deploy.cims-services'], found['deploy.etl']], [['CIMS in PROD'], ['MISSING']]);
+
+  // The unknown service is added to the list, and its document is used at once.
+  const more = [...catalog, { id: 'billing', name: 'Billing Service', kind: 'service' }];
+  assert.deepEqual(steps(all, [target('billing', 'Billing Service')], more)['deploy.billing'], ['Billing in PROD']);
+  // A service is removed: its document is not used for the others.
+  const fewer = catalog.filter((s) => s.id !== 'cims-services');
+  assert.equal(resolveDoc(all[1], fewer).unknown, 'cims');
+  const chosen = { ...all[0], services: ['cims-services'] };
+  assert.equal(resolveDoc(chosen, fewer).unknown, 'cims-services', 'also when a person chose it');
+  assert.deepEqual(steps(all, [etl], fewer)['deploy.etl'], ['Deploy PROD', 'Stop the scheduler']);
+
+  const needs = neededProcedures({ targets: [cims, etl] }, docsInUse(without('Service-Deployment.docx'), catalog));
+  const { state, docs } = needs.find((n) => n.id === 'services');
+  assert.equal(state, 'ready');
+  assert.deepEqual(docs[0].only, ['CIMS Service']);
+});
+
+test('the table of file names in the guide is true', async () => {
+  const guide = await fs.readFile(new URL('../docs/HOW-TO-UPDATE.md', import.meta.url), 'utf8');
+  const rows = [...guide.matchAll(/^\| `(.+?)` \| (.+?) \| (.+?) \|/gm)];
+  assert.ok(rows.length > 10);
+  for (const [, name, usedFor, who] of rows) {
+    const { role, services } = resolveDoc({ name, autoRole: true }, catalog);
+    const names = services.map((id) => catalog.find((s) => s.id === id).name).join(' and ');
+    const all = role.startsWith('rhdh-') ? 'RHDH' : 'All services';
+    assert.deepEqual([ROLES[role], names || all], [usedFor, who], name);
+  }
 });

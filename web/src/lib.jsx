@@ -261,7 +261,7 @@ export function Html({ html }) {
   };
   return (
     <>
-      {/* The server has already removed everything unsafe from this HTML (server/html.js). */}
+      {/* The server has already removed everything unsafe from this HTML (server/html.js). The guide is our own text. */}
       <div
         ref={ref}
         className="doc"

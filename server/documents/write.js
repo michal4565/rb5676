@@ -51,11 +51,14 @@ function toWordFile(title, steps) {
   return Packer.toBuffer(new Document({ creator: 'Orion Runbook', title, sections: [{ children }] }));
 }
 
-export async function writeProcedure(store, config, { role, steps: sent, by }) {
+/** old is the document whose steps are changed. For new steps, services is a list of the catalog, or empty for all. */
+export async function writeProcedure(store, config, { role, steps: sent, by, services = [], old }) {
   const steps = cleanSteps(sent);
-  const name = `${ROLES[role]} - written in the app.docx`;
-  const buffer = await toWordFile(ROLES[role], steps);
-  const { doc } = await importDocument(store, { name, buffer, role, by });
+  const title = [...services.map((s) => s.name), ROLES[role]].join(' - ');
+  const name = old?.name || `${title.replace(/[\\/:*?"<>|]/g, ' ')} - written in the app.docx`;
+  const buffer = await toWordFile(old?.title || title, steps);
+  const chosen = old ? {} : { role, services: services.map((s) => s.id) };
+  const { doc } = await importDocument(store, { name, buffer, by, ...chosen });
   await fs.mkdir(config.docsDir, { recursive: true });
   await fs.writeFile(path.join(config.docsDir, name), buffer);
   // Kept, so the steps can be changed in the app too. A change made in Word takes over from this.

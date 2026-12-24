@@ -107,7 +107,7 @@ export function Phase({ phase, rb, act, editable, next: nextPhase, open, wanted 
             isNext={s === next && phase.when !== 'if-needed'}
             openAtFirst={showAll || s === next || s.key === wanted}
             wanted={s.key === wanted}
-            suffix={phase.id === 'close' ? rb.release.targets.find((t) => t.id === s.targetId)?.name : ''}
+            suffix={phase.targetId ? '' : rb.release.targets.find((t) => t.id === s.targetId)?.name}
           />
         ))}
       </ol>

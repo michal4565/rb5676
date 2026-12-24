@@ -7,14 +7,24 @@ import { ROLES } from './roles.js';
 export function checkDocs(docs) {
   const out = [];
   const spaces = new Map();
-  for (const role of Object.keys(ROLES).filter((r) => r !== 'reference')) {
-    const same = docs.filter((d) => d.role === role);
+  for (const d of docs.filter((x) => x.unknown))
+    out.push({
+      level: 'warn',
+      docs: [d],
+      text: `${d.name} seems to be for a service called "${d.unknown}", which is not in your list of services. It is not used.`,
+      fix: 'Add that service under Settings, or choose above which service the document is for.',
+    });
+  // Several documents are fine when each one is for another service, or only adds steps.
+  const inPlace = docs.filter((d) => d.role !== 'reference' && !d.adds && !d.unknown);
+  const groups = Map.groupBy(inPlace, (d) => `${d.role} ${[...(d.services || [])].sort()}`);
+  for (const same of groups.values()) {
+    const { role } = same[0];
     if (same.length > 1)
       out.push({
         level: 'warn',
         docs: same,
         text: `Two or more documents are used for "${ROLES[role]}". The runbook will show the steps of all of them.`,
-        fix: 'Keep one. Choose Stop using for the other one, or change what it is used for.',
+        fix: 'Keep one, or put the name of the service in the file name when each is for another service. Choose Stop using for the other one, or change what it is used for.',
       });
   }
   for (const d of docs) {

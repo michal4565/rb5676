@@ -99,6 +99,30 @@ export function matchName(catalog, raw) {
   );
 }
 
+// The whole platform has these names too, so on their own they do not mean one service.
+const PLATFORM = ['orion', 'openshift'];
+/** Takes the names of services out of a file name. The longest name wins. Returns the services and what is left. */
+export function takeServices(catalog, text) {
+  const phrases = catalog
+    .flatMap((e) =>
+      names(e)
+        .flatMap((x) => [bare(x), PLATFORM.includes(core(x)) ? '' : core(x)])
+        .map((phrase) => ({ e, phrase })),
+    )
+    .filter(({ phrase }) => phrase.replace(/ /g, '').length > 2)
+    .sort((a, b) => b.phrase.length - a.phrase.length);
+  const found = new Set();
+  let rest = ` ${bare(text)} `;
+  for (const { e, phrase } of phrases) {
+    // "OneApproval" is also found when it is written as "One Approval".
+    const written = new RegExp(`(?<= )${[...phrase.replace(/ /g, '')].join(' ?')}(?= )`, 'g');
+    const next = rest.replace(written, '');
+    if (next !== rest) found.add(e);
+    rest = next.replace(/ {2,}/g, ' ');
+  }
+  return { found: [...found], rest: rest.trim() };
+}
+
 /** Finds services named inside free text. */
 export function matchText(catalog, text) {
   const t = ` ${bare(text)} `;

@@ -83,12 +83,17 @@ export function Procedure({ need: n, onChanged }) {
       </div>
       {n.state === 'missing' && (
         <p>
-          The app has no steps for this, so the runbook would have a hole here. Upload your Word document, or write the
-          steps now.
+          The app has no steps for this
+          {n.without.length > 0 && n.without.length < n.targets.length && ` for ${n.without.join(', ')}`}, so the
+          runbook would have a hole here. Upload your Word document, or write the steps now.
         </p>
       )}
       {n.state === 'example' && (
-        <p>You have not given your own document for this. Upload it, or check that the example fits.</p>
+        <p>
+          You have not given your own document for this
+          {n.without.length > 0 && n.without.length < n.targets.length && ` for ${n.without.join(', ')}`}. Upload it, or
+          check that the example fits.
+        </p>
       )}
       {n.sameMistakeAs ? (
         <p>
@@ -104,7 +109,8 @@ export function Procedure({ need: n, onChanged }) {
       {steps.length > 0 && (
         <details>
           <summary className="small">
-            {n.docs.map((d) => d.name).join(', ')}: {steps.length} {steps.length === 1 ? 'step' : 'steps'}
+            {n.docs.map((d) => (d.only.length ? `${d.name} (only ${d.only.join(', ')})` : d.name)).join(', ')}:{' '}
+            {steps.length} {steps.length === 1 ? 'step' : 'steps'}
             {tbd > 0 && `, ${tbd} with TBD`}
           </summary>
           <ol className="small">
@@ -151,10 +157,11 @@ export function Procedure({ need: n, onChanged }) {
 const NEW_STEP = { title: '', where: '', action: '', expected: '', ifNot: '' };
 
 /** A window to type the steps of a procedure. The server keeps them as a Word file. */
-export function WriteSteps({ role, title, docId, onClose, onSaved }) {
+export function WriteSteps({ role, title, docId, services = [], onClose, onSaved }) {
   const { run, message } = useApp();
   const dialog = useRef();
   const [steps, setSteps] = useState([NEW_STEP]);
+  const [service, setService] = useState(''); // empty: all services
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     dialog.current.showModal();
@@ -176,7 +183,10 @@ export function WriteSteps({ role, title, docId, onClose, onSaved }) {
     e.preventDefault();
     setBusy(true);
     const done = `Saved ${steps.length} steps for ${title}`;
-    const saved = await run(() => api('POST', '/documents/written', { role, steps }), done);
+    const saved = await run(
+      () => api('POST', '/documents/written', { id: docId, role, steps, services: service ? [service] : [] }),
+      done,
+    );
     setBusy(false);
     if (!saved) return;
     onSaved();
@@ -205,6 +215,20 @@ export function WriteSteps({ role, title, docId, onClose, onSaved }) {
         </div>
       </header>
       <form onSubmit={save}>
+        {!docId && services.length > 0 && (
+          <div className="write-for">
+            <Field label="Which service are these steps for?">
+              <select value={service} onChange={(e) => setService(e.target.value)}>
+                <option value="">All services</option>
+                {services.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    Only {s.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        )}
         <ol className="write-list">
           {steps.map((s, i) => (
             <li key={i} className="enter">

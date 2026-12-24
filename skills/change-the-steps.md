@@ -11,6 +11,12 @@
 
 The Procedures page shows the new kind by itself.
 
+## Which service a document is for
+
+`server/documents/scope.js` reads it from the file name (`readName`), with the list of services of that moment. Nothing about it is stored, so a new or renamed service works at once. Only what a person chose on the Procedures page is stored, in `services` and `adds` of the document. `chooser` in the same file then picks the documents: the service's own first, else the general one.
+
+The rules for users are in `docs/HOW-TO-UPDATE.md`. A test checks the table of file names in it.
+
 ## How a step finds its place
 
 | Found in the step | Where it goes |
